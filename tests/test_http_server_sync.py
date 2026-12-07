@@ -66,13 +66,19 @@ def test_HTML新增标记准确且弃用项保留删除线(guide_cards):
                     "--kv-unified-per-slot", "--video-fps", "--video-timestamp-interval",
                     "--video-ffmpeg-dir", "--spec-synth-len", "--spec-synth-rates",
                     "--spec-draft-sampling", "--log-jsonl", "--no-log-jsonl"}
+    expected_new.update({
+        "--moe-cache-cpu-share", "--ple", "--shard",
+        "--ui-mcp-proxy-allow-private-urls", "--allow-unauthenticated-tools",
+        "--ui-agent", "--connect", "--connect-code", "--media-allow-private-urls",
+        "--models-memory-margin", "--spec-draft-n-ubatch", "--tts-lang", "--tts-voice",
+    })
     marked = set()
     for _, _, body in guide_cards:
         for flags in re.findall(r'<span class="[^"]*\bflag-new\b[^"]*">([\s\S]*?)</span>', body):
             text = html_module.unescape(re.sub(r"<[^>]+>", "", flags))
             marked.add(text.split()[0])
     assert marked == expected_new
-    assert sum("param-new" in classes for classes, _, _ in guide_cards) == 11
+    assert sum("param-new" in classes for classes, _, _ in guide_cards) == 23
     deprecated = [(keys, body) for classes, keys, body in guide_cards if "param-deprecated" in classes]
     assert len(deprecated) == 9
     for keys, body in deprecated:

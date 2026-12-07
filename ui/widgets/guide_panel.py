@@ -301,7 +301,7 @@ class GuidePanel(QWidget):
         layout.addWidget(title)
 
         subtitle = QLabel(
-            "依据 docs/LLaMA.cpp HTTP Server.md 同步（2026-10-09）。此处默认值为启动器界面值。"
+            "依据 docs/LLaMA.cpp HTTP Server.md 同步（2026-12-07）。此处默认值为启动器界面值。"
             "高级参数分组默认折叠，勾选后才会传入命令行；"
             "未勾选的分组使用 llama.cpp 内置默认值。"
         )
