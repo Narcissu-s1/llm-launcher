@@ -222,6 +222,23 @@ def test_加载模式可收集并随预设回填(control):
     assert control._load_mode.currentText() == "dio"
 
 
+@pytest.mark.parametrize("spec_type", ["draft-dflash2", "draft-lilicorr"])
+def test_新投机类型和缓存预设传入命令(control, spec_type):
+    from core.events import EventBus
+    from core.process_manager import ProcessSupervisor
+
+    supervisor = ProcessSupervisor(EventBus())
+    assert "--cache-ram" not in supervisor._build_command({"model_path": "model.gguf"})
+    control._restore_from_preset({
+        "cache_type_k": "f8_e4m3", "cache_type_v": "f8_e4m3",
+        "cache_ram": 8192, "spec_type": spec_type,
+    })
+    cmd = supervisor._build_command(control.collect_params())
+    for flag, value in [("-ctk", "f8_e4m3"), ("-ctv", "f8_e4m3"),
+                        ("--cache-ram", "8192"), ("--spec-type", spec_type)]:
+        assert cmd[cmd.index(flag) + 1] == value
+
+
 def test_同步后的高级预设能够回填并生成命令(control):
     from core.events import EventBus
     from core.process_manager import ProcessSupervisor

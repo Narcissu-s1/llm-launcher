@@ -82,7 +82,7 @@ def test_n_cpu_moe说明使用模型层数上限():
 
 def test_内置指南说明同步后的默认和特殊取值():
     text = _guide_text()
-    for value in ["draft-dflash", "draft-dspark", "iq4_nl", "bf16", "无上限", "0 = 禁用",
+    for value in ["draft-dflash", "draft-dspark", "draft-dflash2", "draft-lilicorr", "f8_e4m3", "iq4_nl", "bf16", "无上限", "0 = 禁用",
                   "-1 = 保留全部", "3600 秒（默认）", "关闭（与上游默认一致）"]:
         assert value in text
     assert "空闲 Slot 复活" not in text

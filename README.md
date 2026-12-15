@@ -189,9 +189,9 @@ uv export --locked --no-dev --format requirements.txt --output-file requirements
 
 高级参数按分组折叠显示，**默认不传入命令行**（使用 llama.cpp 内置默认值）。展开并修改后才生效。
 
-参数已依据本地 [LLaMA.cpp HTTP Server 文档](docs/LLaMA.cpp%20HTTP%20Server.md) 于 2026-10-09 同步。[完整参数指南](docs/llama-server-参数指南.html) 对新增项标注「新增」，保留弃用及已移除项并加删除线。内置指南显示启动器界面默认值；完整指南显示上游默认值。
+参数已依据本地 [LLaMA.cpp HTTP Server 文档](docs/LLaMA.cpp%20HTTP%20Server.md) 于 2026-12-15 同步。[完整参数指南](docs/llama-server-参数指南.html) 对新增项标注「新增」，保留弃用及已移除项并加删除线。内置指南显示启动器界面默认值；完整指南显示上游默认值。
 
-当前控制项补齐 9 种 K/V 缓存类型及 `draft-dflash`、`draft-dspark` 投机类型；支持 `--cache-ram -1`（无上限）、`0`（禁用）和 `--keep -1`（保留全部初始提示词）。统一 KV 开关明确传参；`reasoning-format=none` 可正常保存并传入。上下文滑动默认关闭，读写超时默认 3600 秒，旧预设显式设置的值继续生效。采样组启用后，界面默认的温度 0.6、Top-P 0.9、重复惩罚 1.1 会明确传参。
+启动器显式使用端口 8080，上游默认端口为 9931。控制面板支持含 `f8_e4m3` 在内的 10 种 K/V 缓存类型，投机解码补入 `draft-dflash2` 和 `draft-lilicorr`。启用 KV 分组时明确传入缓存上限，未启用时决策模型默认禁用该缓存，其他模型默认 8192 MiB。控制面板支持 `--cache-ram -1`（无上限）、`0`（禁用）和 `--keep -1`（保留全部初始提示词）。统一 KV 开关明确传参；`reasoning-format=none` 可正常保存并传入。上下文滑动默认关闭，读写超时默认 3600 秒，旧预设显式设置的值继续生效。采样组启用后，界面默认的温度 0.6、Top-P 0.9、重复惩罚 1.1 会明确传参。
 
 | 分组 | 包含参数 |
 |------|----------|

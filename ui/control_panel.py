@@ -217,7 +217,7 @@ class ControlPanel(QWidget):
             lambda s: self._config.set("app.auto_open_browser", bool(s))
         )
         self._tools = QCheckBox("启动WUI工具")
-        self._tools.setToolTip("启用 llama-server 内置 Web 工具界面（--tools）")
+        self._tools.setToolTip("启用全部服务端工具（--tools all），非回环地址默认需要 API 密钥")
         self._tools.setChecked(bool(self._config.get("server.tools")))
         self._tools.stateChanged.connect(
             lambda s: self._config.set("server.tools", bool(s))

@@ -250,7 +250,7 @@ class ProcessSupervisor:
             cmd.append("--no-cache-prompt")
         if not params.get("cache_idle_slots", True):
             cmd.append("--no-cache-idle-slots")
-        if params.get("cache_ram", 8192) != 8192:
+        if params.get("cache_ram") is not None:
             cmd.extend(["--cache-ram", str(params["cache_ram"])])
 
         # Phase 2 - 推理速度

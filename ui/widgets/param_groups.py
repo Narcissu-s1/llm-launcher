@@ -50,7 +50,7 @@ class KVCacheParams(_CollapsibleGroup):
     def __init__(self):
         super().__init__("KV Cache 与显存")
         form = QFormLayout(self)
-        cache_types = ["f16", "f32", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"]
+        cache_types = ["f16", "f32", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"]
         self._ctk = QComboBox(); self._ctk.addItems(cache_types)
         self._ctv = QComboBox(); self._ctv.addItems(cache_types)
         self._kvu = QCheckBox("统一 KV 池"); self._kvu.setChecked(True)
@@ -59,7 +59,7 @@ class KVCacheParams(_CollapsibleGroup):
         self._cache_prompt = QCheckBox("Prompt Cache"); self._cache_prompt.setChecked(True)
         self._cache_idle = QCheckBox("缓存空闲 Slot"); self._cache_idle.setChecked(True)
         self._cache_ram = QSpinBox(); self._cache_ram.setRange(-1, 999999); self._cache_ram.setValue(8192)
-        self._cache_ram.setToolTip("-1 = 无上限；0 = 禁用；默认 8192 MiB")
+        self._cache_ram.setToolTip("-1 = 无上限；0 = 禁用；启用本组后按界面值传参，决策模型上游默认 0")
         form.addRow("KV-K 量化 (-ctk)", self._ctk)
         form.addRow("KV-V 量化 (-ctv)", self._ctv)
         form.addRow("", self._kvu)
@@ -79,7 +79,7 @@ class KVCacheParams(_CollapsibleGroup):
             "flash_attn": self._fa.currentText(),
             "cache_prompt": self._cache_prompt.isChecked(),
             "cache_idle_slots": self._cache_idle.isChecked(),
-            "cache_ram": self._cache_ram.value() if self._cache_ram.value() != 8192 else None,
+            "cache_ram": self._cache_ram.value(),
         }
 
     def restore_params(self, d: dict):
@@ -329,7 +329,7 @@ class SpeculativeParams(_CollapsibleGroup):
         super().__init__("投机解码 (Speculative Decoding)")
         form = QFormLayout(self)
         self._spec_type = QComboBox()
-        self._spec_type.addItems(["none", "draft-simple", "draft-eagle3", "draft-mtp", "draft-dflash", "draft-dspark", "ngram-simple", "ngram-map-k", "ngram-map-k4v", "ngram-mod", "ngram-cache"])
+        self._spec_type.addItems(["none", "draft-simple", "draft-eagle3", "draft-mtp", "draft-dflash", "draft-dspark", "draft-dflash2", "draft-lilicorr", "ngram-simple", "ngram-map-k", "ngram-map-k4v", "ngram-mod", "ngram-cache"])
         self._draft_n_max = QSpinBox(); self._draft_n_max.setRange(1, 64); self._draft_n_max.setValue(3)
         self._draft_n_min = QSpinBox(); self._draft_n_min.setRange(0, 64); self._draft_n_min.setValue(0)
         self._draft_p_split = QDoubleSpinBox(); self._draft_p_split.setRange(0.0, 1.0); self._draft_p_split.setSingleStep(0.05); self._draft_p_split.setValue(0.1)

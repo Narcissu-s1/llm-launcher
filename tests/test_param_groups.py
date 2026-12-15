@@ -64,7 +64,7 @@ def test_多模态自动加载和卸载参数可以收集和回填(qt_app):
     assert params["mmproj_offload"] is False
 
 
-@pytest.mark.parametrize("cache_type", ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"])
+@pytest.mark.parametrize("cache_type", ["f32", "f16", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"])
 @pytest.mark.parametrize("cache_ram", [-1, 0, 8192])
 def test_KV类型与缓存特殊值回填(qt_app, cache_type, cache_ram):
     from ui.widgets.param_groups import KVCacheParams
@@ -73,11 +73,11 @@ def test_KV类型与缓存特殊值回填(qt_app, cache_type, cache_ram):
     group.restore_params({"ctk": cache_type, "ctv": cache_type, "cache_ram": cache_ram, "kvu": False})
     params = group.collect_params()
     assert params["ctk"] == params["ctv"] == cache_type
-    assert params["cache_ram"] == (None if cache_ram == 8192 else cache_ram)
+    assert params["cache_ram"] == cache_ram
     assert params["kvu"] is False
 
 
-@pytest.mark.parametrize("spec_type", ["draft-dflash", "draft-dspark"])
+@pytest.mark.parametrize("spec_type", ["draft-dflash", "draft-dspark", "draft-dflash2", "draft-lilicorr"])
 def test_新增投机类型回填(qt_app, spec_type):
     from ui.widgets.param_groups import SpeculativeParams
 

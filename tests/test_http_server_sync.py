@@ -36,10 +36,11 @@ def test_当前生成命令仅使用来源有效参数(source_rows):
     from core.process_manager import ProcessSupervisor
 
     valid = set().union(*(flags for flags, desc in source_rows
-                          if "DEPRECATED" not in desc and "argument has been removed" not in desc))
+                          if "deprecated" not in desc.lower() and "argument has been removed" not in desc))
     tree = ast.parse(textwrap.dedent(inspect.getsource(ProcessSupervisor._build_command)))
     emitted = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)
                and isinstance(node.value, str) and re.fullmatch(r"--?[A-Za-z][\w-]*", node.value)}
+    valid -= {"--webui-config", "--webui-config-file"}
     assert emitted <= valid, sorted(emitted - valid)
 
 
@@ -62,25 +63,20 @@ def test_HTML别名可见且包含来源环境变量(source_rows, guide_cards):
 
 
 def test_HTML新增标记准确且弃用项保留删除线(guide_cards):
-    expected_new = {"-ncffn", "--n-cpu-ffn", "-lzm", "--lazy-mode", "--moe-cache-mib",
-                    "--kv-unified-per-slot", "--video-fps", "--video-timestamp-interval",
-                    "--video-ffmpeg-dir", "--spec-synth-len", "--spec-synth-rates",
-                    "--spec-draft-sampling", "--log-jsonl", "--no-log-jsonl"}
-    expected_new.update({
-        "--moe-cache-cpu-share", "--ple", "--shard",
-        "--ui-mcp-proxy-allow-private-urls", "--allow-unauthenticated-tools",
-        "--ui-agent", "--connect", "--connect-code", "--media-allow-private-urls",
-        "--models-memory-margin", "--spec-draft-n-ubatch", "--tts-lang", "--tts-voice",
-    })
+    expected_new = {"--service-sock", "--chat-input-special", "--no-chat-input-special"}
+    for alias in ("--webui-config", "--webui-config-file"):
+        body = next(body for _, keys, body in guide_cards if alias in keys.split())
+        assert f"<s>{alias}</s>" in body
+    assert any("--ui-agent" == keys and "已弃用" in body for _, keys, body in guide_cards)
     marked = set()
     for _, _, body in guide_cards:
         for flags in re.findall(r'<span class="[^"]*\bflag-new\b[^"]*">([\s\S]*?)</span>', body):
             text = html_module.unescape(re.sub(r"<[^>]+>", "", flags))
             marked.add(text.split()[0])
     assert marked == expected_new
-    assert sum("param-new" in classes for classes, _, _ in guide_cards) == 23
+    assert sum("param-new" in classes for classes, _, _ in guide_cards) == 2
     deprecated = [(keys, body) for classes, keys, body in guide_cards if "param-deprecated" in classes]
-    assert len(deprecated) == 9
+    assert len(deprecated) == 10
     for keys, body in deprecated:
         assert "<s>" in body, keys
         if {"--mlock", "--mmap", "--direct-io"}.intersection(keys.split()):
