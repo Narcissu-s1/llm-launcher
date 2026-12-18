@@ -66,7 +66,7 @@
 | | | |
 |---|---|---|
 | 🖥️ **模型选择**<br/>文件浏览器选择 .gguf，自动检测 mmproj | 🔄 **路由模式**<br/>多模型路由启动，支持 256K 上下文 | ⚙️ **参数配置**<br/>基础参数 + 30+ 高级参数分组折叠 |
-| 🚀 **启停管理**<br/>一键启动/停止，状态实时反馈 | 📊 **进程监控**<br/>GPU 占用、内存、请求数实时显示 | 📚 **模型库**<br/>扫描目录，展示参数量/量化/架构 |
+| 🚀 **启停管理**<br/>一键启动/停止，状态实时反馈 | 📊 **进程监控**<br/>实时显示 CPU、内存、GPU 和显存占用 | 📚 **模型库**<br/>扫描目录，展示参数量/量化/架构 |
 | ⬇️ **搜索下载**<br/>HF / HF 镜像 / ModelScope 多源 | 💬 **内置聊天**<br/>直接测试 API，支持图片多模态 | 🏎️ **性能测试**<br/>llama-bench 基准测试，多模型对比 |
 | 💾 **预设管理**<br/>通用/模型专属预设，支持 JSON 导入导出 | 🪟 **系统托盘**<br/>最小化到托盘，右键快速操作 | 🔛 **开机自启**<br/>一键设置 Windows 开机启动 |
 | 🌐 **WUI 工具**<br/>启用 llama-server Web 工具界面 | 🆕 **在线更新**<br/>后台检查 GitHub Releases | 🧩 **MoE / 投机解码**<br/>CPU MoE 层与草稿模型配置 |
@@ -79,7 +79,7 @@
 
 ### 获取程序
 
-本软件编译为独立 exe 文件分发，**无需安装 Python 环境**。下载解压后直接运行 `llm-launcher.exe`。
+从 [发布页](https://github.com/Narcissu-s1/llm-launcher/releases) 下载并完整解压 Windows 发行包，保留同目录的依赖和资源，运行 `llm-launcher.exe`。**无需安装 Python 环境**。
 
 **前置条件：**
 - ✅ Windows 10/11
@@ -102,7 +102,7 @@ flowchart LR
 2. **（可选）设置 llama.cpp 目录** — 如果 `llama-server.exe` 不在 PATH 中，需指定目录
 3. **调整参数** — 基础参数通常保持默认即可
 4. **启动** — 点击「启动」按钮，日志面板显示服务器输出
-5. **等待就绪** — 左侧状态线变绿 = 服务就绪，浏览器自动打开 Web UI
+5. **等待就绪** — 左侧状态线变绿后，在「聊天」面板对话或用浏览器访问默认地址 `http://127.0.0.1:8080`。勾选「启动后打开浏览器」才会自动打开 Web UI。若页面先于服务就绪打开，请在就绪后刷新。
 6. **停止** — 点击「停止」按钮
 
 ### 路由模式（多模型）
@@ -187,9 +187,9 @@ uv export --locked --no-dev --format requirements.txt --output-file requirements
 
 ### 高级参数
 
-高级参数按分组折叠显示，**默认不传入命令行**（使用 llama.cpp 内置默认值）。展开并修改后才生效。
+高级参数按分组显示，**未勾选的分组不传入命令行**，由 llama.cpp 使用内置默认值。勾选后即使没有修改数值，启动器也可能传入界面值。
 
-参数已依据本地 [LLaMA.cpp HTTP Server 文档](docs/LLaMA.cpp%20HTTP%20Server.md) 于 2026-12-15 同步。[完整参数指南](docs/llama-server-参数指南.html) 对新增项标注「新增」，保留弃用及已移除项并加删除线。内置指南显示启动器界面默认值；完整指南显示上游默认值。
+内置「参数指南」显示启动器的界面默认值，离线可用。如需查看引擎默认值，请运行对应版本的 `llama-server --help`。2026-12-15 同步所用的本地快照 `docs/LLaMA.cpp HTTP Server.md` 和完整参数指南 `docs/llama-server-参数指南.html` 未随 Git 仓库提供。已有完整指南时，可直接在浏览器中打开，搜索参数并查看新增、弃用和移除标记。
 
 启动器显式使用端口 8080，上游默认端口为 9931。控制面板支持含 `f8_e4m3` 在内的 10 种 K/V 缓存类型，投机解码补入 `draft-dflash2` 和 `draft-lilicorr`。启用 KV 分组时明确传入缓存上限，未启用时决策模型默认禁用该缓存，其他模型默认 8192 MiB。控制面板支持 `--cache-ram -1`（无上限）、`0`（禁用）和 `--keep -1`（保留全部初始提示词）。统一 KV 开关明确传参；`reasoning-format=none` 可正常保存并传入。上下文滑动默认关闭，读写超时默认 3600 秒，旧预设显式设置的值继续生效。采样组启用后，界面默认的温度 0.6、Top-P 0.9、重复惩罚 1.1 会明确传参。
 
@@ -262,7 +262,7 @@ uv export --locked --no-dev --format requirements.txt --output-file requirements
 | **路由模式启动失败** | 确认模型目录存在且包含 .gguf 文件，llama.cpp 版本需支持 `--models-dir`（2025-11 之后） |
 | **搜索无结果** | 检查网络连接；HF 镜像源可切换至 HuggingFace；ModelScope 搜索结果可能不含 GGUF 标注，需手动确认 |
 | **局域网无法访问** | 监听地址改为 `0.0.0.0`，检查防火墙，建议设置 API Key |
-| **模型加载慢** | 启用 mmap（默认开启），使用 SSD 存放模型文件 |
+| **模型加载慢** | 使用 SSD 存放模型文件。加载模式默认由引擎自动选择，设备支持时可对比 mmap 的加载速度 |
 
 ---
 
@@ -298,6 +298,7 @@ llm-launcher/
 ├── ui/
 │   ├── app.py                   # 主窗口布局
 │   ├── control_panel.py         # 左侧控制面板
+│   ├── parameter_options.py     # 控件与内置指南共用选项
 │   ├── log_panel.py             # 日志面板
 │   ├── bridge.py                # 事件桥接 (QObject 信号)
 │   ├── confirm_dialog.py        # 确认对话框
@@ -309,10 +310,11 @@ llm-launcher/
 │       ├── bench_panel.py       # 性能测试面板
 │       ├── param_groups.py      # 高级参数分组组件
 │       ├── guide_panel.py       # 参数指南面板
-│       └── usage_guide_panel.py # 使用指南面板
+│       ├── usage_guide_panel.py # 使用指南面板
 │       └── tray_icon.py         # 系统托盘图标
 ├── assets/                      # 图标、主题等资源
-├── docs/                        # 设计文档与参数指南
+├── scripts/                     # 构建、资料查询、手册同步与项目检查
+├── docs/                        # 开发说明及本地设计资料
 └── tests/                       # 单元测试
 ```
 
@@ -320,14 +322,14 @@ llm-launcher/
 
 ## 📦 编译打包
 
-项目通过 Nuitka 编译为独立 exe 分发（C++ 编译，无需 Python 运行时）：
+项目通过 Nuitka 生成独立目录，目标机器无需另装 Python。
 
 ```bash
 # 使用项目内置编译脚本
 C编译.bat
 ```
 
-编译产物输出到 `dist/main.dist/llm-launcher.exe`，包含资源文件；首次启动会自动创建默认配置，可直接分发。
+请分发完整的 `dist/main.dist/` 目录，保留程序、依赖、资源和 `LICENSE`。首次启动 `llm-launcher.exe` 会生成配置，分发时请排除个人配置、缓存与日志。
 
 ---
 

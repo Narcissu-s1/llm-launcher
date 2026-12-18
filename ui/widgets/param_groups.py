@@ -4,6 +4,8 @@ from PySide6.QtWidgets import (
     QLayout, QFileDialog, QHBoxLayout
 )
 
+from ui.parameter_options import CACHE_TYPES, SERVER_DEFAULTS
+
 def _safe_int(v, default=0):
     try: return int(v)
     except: return default
@@ -50,15 +52,17 @@ class KVCacheParams(_CollapsibleGroup):
     def __init__(self):
         super().__init__("KV Cache 与显存")
         form = QFormLayout(self)
-        cache_types = ["f16", "f32", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"]
-        self._ctk = QComboBox(); self._ctk.addItems(cache_types)
-        self._ctv = QComboBox(); self._ctv.addItems(cache_types)
+        self._ctk = QComboBox(); self._ctk.addItems(CACHE_TYPES)
+        self._ctv = QComboBox(); self._ctv.addItems(CACHE_TYPES)
+        self._ctk.setCurrentText(SERVER_DEFAULTS["cache_type_k"])
+        self._ctv.setCurrentText(SERVER_DEFAULTS["cache_type_v"])
         self._kvu = QCheckBox("统一 KV 池"); self._kvu.setChecked(True)
         self._no_kv_offload = QCheckBox("KV 不放 GPU")
         self._fa = QComboBox(); self._fa.addItems(["auto", "on", "off"])
         self._cache_prompt = QCheckBox("Prompt Cache"); self._cache_prompt.setChecked(True)
         self._cache_idle = QCheckBox("缓存空闲 Slot"); self._cache_idle.setChecked(True)
-        self._cache_ram = QSpinBox(); self._cache_ram.setRange(-1, 999999); self._cache_ram.setValue(8192)
+        self._cache_ram = QSpinBox(); self._cache_ram.setRange(-1, 999999)
+        self._cache_ram.setValue(SERVER_DEFAULTS["cache_ram"])
         self._cache_ram.setToolTip("-1 = 无上限；0 = 禁用；启用本组后按界面值传参，决策模型上游默认 0")
         form.addRow("KV-K 量化 (-ctk)", self._ctk)
         form.addRow("KV-V 量化 (-ctv)", self._ctv)
@@ -166,13 +170,20 @@ class SamplingParams(_CollapsibleGroup):
     def __init__(self):
         super().__init__("采样参数")
         form = QFormLayout(self)
-        self._temp = QDoubleSpinBox(); self._temp.setRange(0.0, 2.0); self._temp.setValue(0.6); self._temp.setSingleStep(0.05)
-        self._top_k = QSpinBox(); self._top_k.setRange(0, 1000); self._top_k.setValue(40)
-        self._top_p = QDoubleSpinBox(); self._top_p.setRange(0.0, 1.0); self._top_p.setValue(0.90); self._top_p.setSingleStep(0.05)
-        self._min_p = QDoubleSpinBox(); self._min_p.setRange(0.0, 1.0); self._min_p.setValue(0.05); self._min_p.setSingleStep(0.01)
-        self._repeat_penalty = QDoubleSpinBox(); self._repeat_penalty.setRange(0.5, 2.0); self._repeat_penalty.setValue(1.1); self._repeat_penalty.setSingleStep(0.05)
-        self._presence_penalty = QDoubleSpinBox(); self._presence_penalty.setRange(0.0, 2.0); self._presence_penalty.setValue(0.0); self._presence_penalty.setSingleStep(0.05)
-        self._frequency_penalty = QDoubleSpinBox(); self._frequency_penalty.setRange(0.0, 2.0); self._frequency_penalty.setValue(0.0); self._frequency_penalty.setSingleStep(0.05)
+        self._temp = QDoubleSpinBox(); self._temp.setRange(0.0, 2.0); self._temp.setSingleStep(0.05)
+        self._temp.setValue(SERVER_DEFAULTS["temp"])
+        self._top_k = QSpinBox(); self._top_k.setRange(0, 1000)
+        self._top_k.setValue(SERVER_DEFAULTS["top_k"])
+        self._top_p = QDoubleSpinBox(); self._top_p.setRange(0.0, 1.0); self._top_p.setSingleStep(0.05)
+        self._top_p.setValue(SERVER_DEFAULTS["top_p"])
+        self._min_p = QDoubleSpinBox(); self._min_p.setRange(0.0, 1.0); self._min_p.setSingleStep(0.01)
+        self._min_p.setValue(SERVER_DEFAULTS["min_p"])
+        self._repeat_penalty = QDoubleSpinBox(); self._repeat_penalty.setRange(0.5, 2.0); self._repeat_penalty.setSingleStep(0.05)
+        self._repeat_penalty.setValue(SERVER_DEFAULTS["repeat_penalty"])
+        self._presence_penalty = QDoubleSpinBox(); self._presence_penalty.setRange(0.0, 2.0); self._presence_penalty.setSingleStep(0.05)
+        self._presence_penalty.setValue(SERVER_DEFAULTS["presence_penalty"])
+        self._frequency_penalty = QDoubleSpinBox(); self._frequency_penalty.setRange(0.0, 2.0); self._frequency_penalty.setSingleStep(0.05)
+        self._frequency_penalty.setValue(SERVER_DEFAULTS["frequency_penalty"])
         self._seed = QSpinBox(); self._seed.setRange(-1, 2**31-1); self._seed.setValue(-1)
         self._n_predict = QSpinBox(); self._n_predict.setRange(-1, 100000); self._n_predict.setValue(-1)
         self._ignore_eos = QCheckBox("忽略 EOS")
@@ -299,7 +310,8 @@ class SecurityParams(_CollapsibleGroup):
         super().__init__("安全与访问控制")
         form = QFormLayout(self)
         self._api_key = QLineEdit(); self._api_key.setPlaceholderText("留空不传参")
-        self._timeout = QSpinBox(); self._timeout.setRange(0, 86400); self._timeout.setValue(3600)
+        self._timeout = QSpinBox(); self._timeout.setRange(0, 86400)
+        self._timeout.setValue(SERVER_DEFAULTS["timeout"])
         self._metrics = QCheckBox("Prometheus 监控 (--metrics)")
         self._slots = QCheckBox("Slots 端点 (--slots)"); self._slots.setChecked(True)
         form.addRow("API Key", self._api_key)

@@ -208,10 +208,10 @@ class ConfigStore:
                 suffix=".tmp",
                 delete=False,
             ) as f:
+                tmp_path = f.name
                 yaml.safe_dump(
                     self._data, f, allow_unicode=True, sort_keys=False
                 )
-                tmp_path = f.name
             os.replace(tmp_path, self._config_path)
         except Exception:
             if tmp_path and os.path.exists(tmp_path):
@@ -220,12 +220,6 @@ class ConfigStore:
                 except OSError:
                     pass
             raise
-
-    def _save_unlocked(self) -> None:
-        """内部保存方法（不加锁，由调用方持锁）"""
-        os.makedirs(os.path.dirname(self._config_path) or ".", exist_ok=True)
-        with open(self._config_path, "w", encoding="utf-8") as f:
-            yaml.safe_dump(self._data, f, allow_unicode=True, sort_keys=False)
 
     def _merge_defaults(self, loaded: dict, defaults: dict) -> dict:
         """递归合并，用 defaults 中的键补全 loaded 中缺失的键"""

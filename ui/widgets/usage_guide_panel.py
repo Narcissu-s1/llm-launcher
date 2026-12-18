@@ -5,28 +5,32 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
+from ui.parameter_options import SERVER_DEFAULTS
+
+_DEFAULT_URL = f"http://{SERVER_DEFAULTS['host']}:{SERVER_DEFAULTS['port']}"
+
 _STEPS = [
     ("1  选择模型", [
         ("在左侧「模型文件」栏点击「浏览」", "选择本地 .gguf 格式的模型文件"),
         ("（可选）mmproj 文件", "视觉模型需要，留空会自动检测同目录下的 mmproj"),
-        ("（可选）llama.cpp 目录", "留空则自动搜索 PATH；首次使用需指定 llama-server.exe 所在目录"),
+        ("（可选）llama.cpp 目录", "留空会自动搜索，找不到 llama-server.exe 时再指定它所在的目录"),
     ]),
     ("2  调整参数", [
-        ("上下文长度", "默认 32768，显存不足时可降低"),
-        ("GPU 层数", "默认 auto（由 llama-server 决定），显存不够可设小值或 0（纯 CPU）"),
+        ("上下文长度", f"默认 {SERVER_DEFAULTS['context_size']}，显存不足时可降低"),
+        ("GPU 层数", f"默认 {SERVER_DEFAULTS['n_gpu_layers']}（由 llama-server 决定），显存不够可设小值或 0（纯 CPU）"),
         ("并发数", "单用户设 1 即可，多人共用可设 2/4/8"),
-        ("端口 / 监听地址", "默认 8080 + 仅本机，局域网共享改为 0.0.0.0"),
+        ("端口 / 监听地址", f"默认 {SERVER_DEFAULTS['port']} + 仅本机，局域网共享改为 0.0.0.0"),
         ("高级参数（可选）", "折叠面板中的 KV Cache、采样、推理等参数通常无需修改"),
     ]),
     ("3  启动服务", [
         ("点击「启动」按钮", "日志面板会实时显示 llama-server 输出"),
-        ("等待状态变绿", "左侧状态线变绿 = 服务就绪，浏览器会自动打开 Web UI"),
+        ("等待状态变绿", "左侧状态线变绿表示服务就绪。勾选「启动后打开浏览器」才会自动打开 Web UI，若页面先打开，可在就绪后刷新"),
         ("如需停止", "点击「停止」按钮，进程会优雅终止（3 秒后强杀）"),
     ]),
     ("4  使用模型", [
-        ("Web UI 聊天", "浏览器自动打开的页面可直接对话"),
+        ("Web UI 聊天", f"浏览器访问 {_DEFAULT_URL} 即可对话。若修改了监听地址或端口，请使用对应地址"),
         ("内置聊天面板", "软件右侧「聊天」Tab 可直接测试，无需浏览器"),
-        ("API 调用", "兼容 OpenAI API 格式：http://127.0.0.1:8080/v1/chat/completions"),
+        ("API 调用", f"使用兼容 OpenAI 的聊天接口 {_DEFAULT_URL}/v1/chat/completions"),
     ]),
     ("5  路由模式（多模型）", [
         ("启用路由模式", "勾选左侧面板「路由模式」→ 选择模型文件所在的上一级目录"),
@@ -42,7 +46,7 @@ _STEPS = [
         ("模型库", "「模型库」Tab 可扫描指定目录，一键切换模型"),
         ("预设管理", "左侧面板底部可保存/载入/导出参数预设"),
         ("WUI 工具", "勾选「启动WUI工具」启用全部服务端工具（--tools all），非回环地址默认需要 API 密钥"),
-        ("运行时监控", "下方监控面板显示 GPU 占用、内存、活跃请求数"),
+        ("运行时监控", "下方监控面板显示 CPU、内存、GPU 和显存占用"),
         ("性能测试", "「Bench」Tab 可对模型进行基准测试，支持多模型对比 prompt/生成速度"),
     ]),
 ]
@@ -55,7 +59,7 @@ _BENCH_STEPS = [
 
 _TIPS = [
     ("显存不足？", "依次尝试：降低上下文长度 → 减少 GPU 层数 → KV 量化 q8_0 → 关闭 Flash Attention"),
-    ("输出重复？", "增大重复惩罚（默认 1.10）或启用 DRY 采样"),
+    ("输出重复？", f"勾选「采样参数」，适当增大重复惩罚（界面默认 {SERVER_DEFAULTS['repeat_penalty']:.2f}）"),
     ("长对话截断？", "开启「上下文滑动」选项，或增大上下文长度"),
     ("局域网访问？", "监听地址改为 0.0.0.0，建议同时设置 API Key"),
     ("多模型服务？", "勾选「路由模式」选择模型目录，支持按 model 字段路由到不同模型"),
@@ -199,7 +203,7 @@ class UsageGuidePanel(QWidget):
         )
         layout.addWidget(title)
 
-        subtitle = QLabel("快速上手 LLM Launcher 的 5 个步骤")
+        subtitle = QLabel(f"快速上手 LLM Launcher 的 {len(_STEPS)} 个步骤")
         subtitle.setStyleSheet("font-size:12px; color:#718096; border:none; padding-bottom:4px;")
         subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
@@ -219,7 +223,7 @@ class UsageGuidePanel(QWidget):
         # 底部链接
         footer = QLabel(
             '<span style="color:#718096;font-size:11px;">'
-            '详细参数说明请切换到「参数指南」Tab · '
+            '详细参数说明请点击右上角「参数指南」 · '
             '<a href="https://github.com/ggml-org/llama.cpp" style="color:#2d7dd2;">llama.cpp 官方文档</a>'
             '</span>'
         )

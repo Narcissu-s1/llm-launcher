@@ -5,31 +5,78 @@ import html as html_module
 import inspect
 import re
 import textwrap
-from pathlib import Path
+from html.parser import HTMLParser
 
 import pytest
 
 
-ROOT = Path(__file__).resolve().parents[1]
+from scripts.parameters import GUIDE, SOURCE, cards, parse_help, render
 
 
 @pytest.fixture
-def guide_cards():
-    guide = ROOT / "docs" / "llama-server-参数指南.html"
-    if not guide.exists():
+def guide_html():
+    if not GUIDE.exists():
         pytest.skip("本地 HTML 参数指南未随仓库提供")
-    html = guide.read_text(encoding="utf-8")
-    return re.findall(r'<div class="(param(?: [^"]*)?)" data-keys="([^"]+)">([\s\S]*?)(?=<div class="param(?: [^"]*)?" data-keys=|$)', html)
+    return GUIDE.read_text(encoding="utf-8")
 
 
 @pytest.fixture
-def source_rows():
-    source = ROOT / "docs" / "LLaMA.cpp HTTP Server.md"
-    if not source.exists():
+def guide_cards(guide_html):
+    return [(start[1], start[2], body) for start, body in cards(guide_html)]
+
+
+@pytest.fixture
+def parameters():
+    if not SOURCE.exists():
         pytest.skip("本地 HTTP Server 参考快照未随仓库提供")
-    help_text = source.read_text(encoding="utf-8").split("<!-- HELP_START -->", 1)[1].split("<!-- HELP_END -->", 1)[0]
-    return [(set(re.findall(r"(?<![\w-])--?[A-Za-z][\w.-]*", argument)), explanation)
-            for argument, explanation in re.findall(r"^\| `([^`]+)` \| (.+) \|$", help_text, re.M)]
+    return parse_help(SOURCE.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def source_rows(parameters):
+    return [(set(row.flags), row.description) for row in parameters]
+
+
+def test_完整指南结构化字段与来源一致(parameters, guide_html):
+    _, pending = render(parameters, guide_html)
+    assert not pending, pending
+
+
+def test_启动器已支持的枚举与来源一致(parameters):
+    from ui.parameter_options import CACHE_TYPES, LOAD_MODES, POOLING_MODES
+
+    choices = {flag: set(row.choices) for row in parameters for flag in row.flags}
+    assert choices["--load-mode"] == set(LOAD_MODES)
+    assert choices["--cache-type-k"] == choices["--cache-type-v"] == set(CACHE_TYPES)
+    # 启动器的 auto 表示不传 --pooling，交给模型决定。
+    assert choices["--pooling"] == set(POOLING_MODES) - {"auto"}
+
+
+def test_每张卡都在可折叠的分组中(guide_html, guide_cards):
+    class Sections(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack = []
+            self.keys = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag != "div":
+                return
+            classes = dict(attrs).get("class", "").split()
+            if "param" in classes:
+                assert self.stack[-1] == ["cat-body"], dict(attrs)
+                self.keys.append(dict(attrs)["data-keys"])
+            self.stack.append(classes)
+
+        def handle_endtag(self, tag):
+            if tag == "div":
+                self.stack.pop()
+
+    parser = Sections()
+    parser.feed(guide_html)
+    parser.close()
+    assert not parser.stack
+    assert parser.keys == [key for _, key, _ in guide_cards]
 
 
 def test_当前生成命令仅使用来源有效参数(source_rows):

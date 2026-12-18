@@ -65,11 +65,27 @@ def test_n_gpu_layers说明默认值与参数指南一致():
 
 def test_模型加载模式说明默认值与UI一致():
     """load_mode 默认 auto，内置指南应说明全部可选值。"""
+    from ui.parameter_options import LOAD_MODES
+
     text = _guide_text()
 
     assert "模型加载模式  -lm / --load-mode\nauto" in text
-    for mode in ["none", "mmap", "mlock", "mmap+mlock", "dio"]:
-        assert mode in text
+    for mode, explanation in LOAD_MODES.items():
+        assert f"{mode} = {explanation}" in text
+
+
+def test_使用指南按步骤数量渲染并区分浏览器开关和监控指标():
+    from PySide6.QtWidgets import QApplication, QLabel
+    from ui.widgets.usage_guide_panel import UsageGuidePanel, _STEPS
+
+    app = QApplication.instance() or QApplication([])
+    panel = UsageGuidePanel()
+    text = "\n".join(label.text() for label in panel.findChildren(QLabel))
+    assert f"{len(_STEPS)} 个步骤" in text
+    assert "勾选「启动后打开浏览器」" in text
+    assert "CPU、内存、GPU 和显存" in text
+    assert "活跃请求数" not in text
+    panel.close()
 
 
 def test_n_cpu_moe说明使用模型层数上限():

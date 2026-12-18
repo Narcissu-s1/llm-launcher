@@ -222,6 +222,57 @@ def test_加载模式可收集并随预设回填(control):
     assert control._load_mode.currentText() == "dio"
 
 
+def test_基础和高级控件与配置及指南共用选项(control):
+    from core.config import DEFAULT_CONFIG
+    from ui.parameter_options import CACHE_TYPES, LOAD_MODES, PARALLEL_OPTIONS, POOLING_MODES
+
+    for combo, values in [
+        (control._load_mode, LOAD_MODES), (control._pooling, POOLING_MODES),
+        (control._np, PARALLEL_OPTIONS), (control._kv_params._ctk, CACHE_TYPES),
+        (control._kv_params._ctv, CACHE_TYPES),
+    ]:
+        assert [combo.itemText(i) for i in range(combo.count())] == list(values)
+
+    defaults = DEFAULT_CONFIG["server"]
+    params = control.collect_params()
+    for key in ("port", "context_size", "load_mode", "pooling", "parallel", "host"):
+        assert params[key] == defaults[key]
+    assert {"temp", "cache_ram", "timeout"}.isdisjoint(params)
+    for group in (control._kv_params, control._samp_params, control._sec_params):
+        group.setChecked(True)
+    params = control.collect_params()
+    for key in ("cache_type_k", "cache_type_v", "cache_ram", "timeout", "temp",
+                "top_k", "top_p", "min_p", "repeat_penalty", "presence_penalty", "frequency_penalty"):
+        assert params[key] == defaults[key]
+
+
+def test_恢复路由模式时上下文选项仅扩展一次(qt_app, config_path):
+    from core.config import ConfigStore
+    from ui.control_panel import ControlPanel
+    from ui.parameter_options import CONTEXT_SIZES, ROUTER_EXTRA_SIZES
+
+    config = ConfigStore(config_path)
+    config.set("app.router_mode", True)
+    config.set("server.context_size", 131072)
+    control = ControlPanel(config, MagicMock())
+    options = [control._ctx.itemText(i) for i in range(control._ctx.count())]
+    assert options == list(CONTEXT_SIZES + ROUTER_EXTRA_SIZES)
+    assert control.collect_params()["context_size"] == 131072
+
+
+def test_仅勾选启动后打开浏览器时访问服务(control):
+    control._model_path.setText("test.gguf")
+    assert not control._auto_browser.isChecked()
+    with patch("core.model_resolver.ModelResolver.resolve", return_value="llama-server.exe"), \
+            patch("webbrowser.open") as open_url:
+        control._start()
+        open_url.assert_not_called()
+        control._auto_browser.setChecked(True)
+        control._port.setValue(8123)
+        control._start()
+        open_url.assert_called_once_with("http://127.0.0.1:8123")
+
+
 @pytest.mark.parametrize("spec_type", ["draft-dflash2", "draft-lilicorr"])
 def test_新投机类型和缓存预设传入命令(control, spec_type):
     from core.events import EventBus

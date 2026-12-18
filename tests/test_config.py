@@ -4,6 +4,9 @@
 import os
 import sys
 import tempfile
+from unittest.mock import patch
+
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -78,22 +81,24 @@ def test_损坏文件自动恢复():
             os.unlink(tmp_path)
 
 
-def test_原子写不留临时文件():
-    """save 后不应残留 .tmp 临时文件"""
-    with tempfile.NamedTemporaryFile(suffix=".yaml", delete=False) as f:
-        tmp_path = f.name
+def test_原子写不留临时文件(tmp_path):
+    path = tmp_path / "config.yaml"
+    ConfigStore(str(path)).set("server.port", 7777)
+    assert list(tmp_path.iterdir()) == [path]
+    assert ConfigStore(str(path)).get("server.port") == 7777
 
-    try:
-        store = ConfigStore(tmp_path)
-        store.set("server.port", 7777)
-        # 同目录不应有遗留临时文件
-        import glob
-        leftovers = glob.glob(os.path.dirname(tmp_path) + "/.config.*.tmp")
-        assert leftovers == []
-        # 内容确实写入了
-        assert store.get("server.port") == 7777
-    finally:
-        os.unlink(tmp_path)
+
+@pytest.mark.parametrize("failure", ["yaml.safe_dump", "os.replace"])
+def test_原子写失败保留原文件并清理临时文件(tmp_path, failure):
+    path = tmp_path / "config.yaml"
+    original = b"server:\n  port: 8081\n"
+    path.write_bytes(original)
+    store = ConfigStore(str(path))
+    with patch("core.config." + failure, side_effect=OSError("写入中断")):
+        with pytest.raises(OSError, match="写入中断"):
+            store.set("server.port", 9000)
+    assert path.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_原子写保持原文件可读():

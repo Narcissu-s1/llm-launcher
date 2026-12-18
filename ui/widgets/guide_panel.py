@@ -3,6 +3,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
+from ui.parameter_options import (
+    CACHE_TYPES, CONTEXT_SIZES, LOAD_MODES, PARALLEL_OPTIONS,
+    POOLING_MODES, ROUTER_EXTRA_SIZES, SERVER_DEFAULTS,
+)
+
 
 def _section(title: str, rows: list[tuple[str, str, str]]) -> QFrame:
     """生成一个参数分组卡片。rows: (参数名+命令行标志, 默认值, 说明)"""
@@ -81,22 +86,25 @@ def _section(title: str, rows: list[tuple[str, str, str]]) -> QFrame:
 _SECTIONS = [
     ("基础参数", [
         ("上下文长度  -c",
-         "32768",
-         "模型单次可处理的最大 token 数。选项：2048 / 4096 / 8192 / 16384 / 32768；路由模式下额外支持 65536 / 131072 / 262144（256K）。Agent 场景建议至少 32K：system prompt + 工具定义 + 多轮对话可快速消耗上下文。"),
+         str(SERVER_DEFAULTS["context_size"]),
+         f"模型单次可处理的最大 token 数。初始选项：{' / '.join(CONTEXT_SIZES)}，选择模型后按其上下文上限调整。"
+         f"路由模式另有 {' / '.join(ROUTER_EXTRA_SIZES)}。Agent 场景建议至少 32K，系统提示、工具定义和多轮对话都会占用上下文。"),
         ("GPU 层数  --n-gpu-layers",
-         "auto",
+         SERVER_DEFAULTS["n_gpu_layers"],
          "由 llama-server 自动决定卸载到 GPU 显存的层数。0 = 纯 CPU；1~N = 指定卸载层数，适合显存不足时分担部分层。切换模型后数值上限自动按 block_count 更新。"),
         ("模型加载模式  -lm / --load-mode",
-         "auto",
-         "控制模型文件的加载方式。auto = 自动选择；none = 不使用特殊加载；mmap = 内存映射；mlock = 锁定在 RAM；mmap+mlock = 同时启用两者；dio = 可用时使用 DirectIO。默认 auto 不会显式传参。"),
+         SERVER_DEFAULTS["load_mode"],
+         "控制模型文件的加载方式。" + "；".join([
+             f"{mode} = {description}" for mode, description in LOAD_MODES.items()
+         ]) + "。选择 auto 时不显式传参。"),
         ("并发数  -np",
-         "1",
-         "同时处理的请求槽位数。选项：1 / 2 / 4 / 8。启用统一 KV 池时多个 slot 共享缓存；上游默认 -1 为自动，启动器默认明确使用 1。"),
+         str(SERVER_DEFAULTS["parallel"]),
+         f"同时处理的请求槽位数。选项：{' / '.join(PARALLEL_OPTIONS)}。启用统一 KV 池时多个 slot 共享缓存。上游默认 -1 为自动，启动器明确传入所选值。"),
         ("端口  --port",
-         "8080",
+         str(SERVER_DEFAULTS["port"]),
          "启动器明确传入端口，上游省略端口时默认使用 9931。若被其他程序占用，启动时会提示冲突，换一个未占用的端口即可。"),
         ("监听地址  --host",
-         "127.0.0.1",
+         SERVER_DEFAULTS["host"],
          "127.0.0.1 = 仅本机访问（安全）；0.0.0.0 = 允许局域网内其他设备访问（需注意防火墙与安全风险）。"),
         ("模型别名  --alias",
          "留空（不传参）",
@@ -105,13 +113,13 @@ _SECTIONS = [
          "关闭",
          "勾选后仅支持嵌入服务，适用于专用嵌入模型。通过 /v1/embeddings 获取向量，内置聊天面板不适用于此模式。"),
         ("池化方式  --pooling",
-         "auto（由模型决定，不传参）",
-         "可选 none、mean、cls、last、rank。mean 对 token 向量取平均；none 返回逐 token 向量，不能用于 /v1/embeddings。三项设置会自动保存，也会随预设保存和恢复；旧预设缺少三项时恢复默认。"),
+         f"{SERVER_DEFAULTS['pooling']}（由模型决定，不传参）",
+         f"可选 {'、'.join(POOLING_MODES)}。mean 对 token 向量取平均；none 返回逐 token 向量，不能用于 /v1/embeddings。三项设置会自动保存，也会随预设保存和恢复；旧预设缺少三项时恢复默认。"),
     ]),
     ("KV Cache 与显存", [
         ("KV-K 量化  -ctk\nKV-V 量化  -ctv",
-         "f16",
-         "K / V 缓存类型均可选 f32、f16、bf16、f8_e4m3、q8_0、q4_0、q4_1、iq4_nl、q5_0、q5_1。浮点类型保留较高精度；量化类型可节省缓存空间，收益与模型和后端有关。"),
+         f"{SERVER_DEFAULTS['cache_type_k']} / {SERVER_DEFAULTS['cache_type_v']}",
+         f"K / V 缓存类型均可选 {'、'.join(CACHE_TYPES)}。浮点类型保留较高精度；量化类型可节省缓存空间，收益与模型和后端有关。"),
         ("统一 KV 池  -kvu",
          "开启（默认勾选）",
          "多个并发 slot 共享同一 KV 池。勾选后明确传入 --kv-unified，取消勾选传入 --no-kv-unified；分组未启用时交给上游决定（自动槽位时默认启用）。"),
@@ -128,7 +136,7 @@ _SECTIONS = [
          "开启（默认勾选）",
          "新任务到来时将空闲 slot 保存到 prompt cache；统一 KV 模式下随后清空该 slot。需要启用 cache-ram。"),
         ("Cache RAM 上限  --cache-ram",
-         "8192 MiB",
+         f"{SERVER_DEFAULTS['cache_ram']} MiB",
          "启用本组时明确传入缓存上限。未启用时，决策模型默认 0，其他模型默认 8192 MiB。-1 = 无上限，0 = 禁用；超出上限后旧缓存会被逐出。"),
     ]),
     ("推理速度", [
@@ -165,25 +173,25 @@ _SECTIONS = [
     ]),
     ("采样参数", [
         ("温度  --temp",
-         "0.60，范围 0.0 ~ 2.0",
+         f"{SERVER_DEFAULTS['temp']:.2f}，范围 0.0 ~ 2.0",
          "控制输出随机性。0 = 贪心解码（完全确定性）；0.6 = Agent 推荐值，减少格式错误；> 1.0 = 更随机发散。代码生成推荐 0.1~0.3，创意写作推荐 0.8~1.0。"),
         ("Top-K  --top-k",
-         "40",
+         str(SERVER_DEFAULTS["top_k"]),
          "每步只从概率最高的 K 个候选 token 中采样。40 为常用值；0 = 关闭（不限制候选数量）。"),
         ("Top-P  --top-p",
-         "0.90，范围 0.0 ~ 1.0",
+         f"{SERVER_DEFAULTS['top_p']:.2f}，范围 0.0 ~ 1.0",
          "核采样（Nucleus Sampling）：从累计概率达 P 的最小候选集合中采样。0.90 = 覆盖概率最高的 90% 候选，比 0.95 更保守。"),
         ("Min-P  --min-p",
-         "0.05，范围 0.0 ~ 1.0",
+         f"{SERVER_DEFAULTS['min_p']:.2f}，范围 0.0 ~ 1.0",
          "过滤概率低于「最高 token 概率 × Min-P」的候选，有效减少低质输出。0.05 为推荐值，可与 Top-P 联合使用。"),
         ("重复惩罚  --repeat-penalty",
-         "1.10，范围 0.5 ~ 2.0",
+         f"{SERVER_DEFAULTS['repeat_penalty']:.2f}，范围 0.5 ~ 2.0",
          "对已出现的 token 施加惩罚以抑制重复。1.0 = 不惩罚；1.1 = 推荐值，防止生成重复内容；1.3+ 会导致输出刻意回避已用词汇。"),
         ("存在惩罚  --presence-penalty",
-         "0.00，范围 0.0 ~ 2.0",
+         f"{SERVER_DEFAULTS['presence_penalty']:.2f}，范围 0.0 ~ 2.0",
          "惩罚已经出现过的 token，与出现次数无关。0.0 = 禁用；提高后会鼓励模型更换用词或话题。"),
         ("频率惩罚  --frequency-penalty",
-         "0.00，范围 0.0 ~ 2.0",
+         f"{SERVER_DEFAULTS['frequency_penalty']:.2f}，范围 0.0 ~ 2.0",
          "按 token 已出现次数施加惩罚，出现越多惩罚越强。0.0 = 禁用；适合抑制高频词反复出现。"),
         ("随机种子  -s",
          "-1（随机）",
@@ -228,7 +236,7 @@ _SECTIONS = [
          "空（无鉴权）",
          "设置后，客户端请求须携带 Authorization: Bearer <key> 请求头。仅本机访问（127.0.0.1）时可留空；局域网访问时强烈建议设置以防止未授权使用。"),
         ("超时秒数  --timeout",
-         "3600 秒（默认）",
+         f"{SERVER_DEFAULTS['timeout']} 秒（默认）",
          "服务器读写超时时间。默认不额外传参；旧预设中的 1200 秒等非默认值仍会明确传入 --timeout。"),
         ("Prometheus 监控  --metrics",
          "关闭",

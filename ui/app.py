@@ -46,7 +46,7 @@ class LlamaLauncherApp(QMainWindow):
         self._build_ui()
         self._connect_signals()
         self._restore_geometry()
-        self._tray = TrayIcon(self, self._supervisor, self._bus)
+        self._tray = TrayIcon(self, self._supervisor, self._bridge)
 
         # 启动后台检查更新（不阻塞 UI）
         check_update_async(self._on_update_info)

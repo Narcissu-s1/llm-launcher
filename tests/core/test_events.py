@@ -48,7 +48,9 @@ def test_cross_thread_emit():
     t = threading.Thread(target=lambda: bus.emit("cross", value="from_bg"))
     t.start()
     t.join(timeout=2)
-    assert "from_bg" in results
+    assert not t.is_alive()
+    bus.flush()
+    assert results == ["from_bg"]
 
 
 def test_unsubscribe():
@@ -58,4 +60,5 @@ def test_unsubscribe():
     bus.on("e", h)
     bus.off("e", h)
     bus.emit("e")
+    bus.flush()
     assert results == []

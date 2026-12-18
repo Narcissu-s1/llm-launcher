@@ -53,3 +53,30 @@ def test_bridge_emits_stats_update(qt_app):
     assert len(received) == 1
     assert received[0]["cpu"] == 12.5
     assert received[0]["memory"] == 1024
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="托盘依赖 Windows 注册表")
+def test_普通回调走派发线程而托盘在界面线程更新(qt_app, monkeypatch):
+    from threading import get_ident
+    from unittest.mock import Mock
+    from core.events import EventBus, EVENT_STATUS_CHANGED
+    from ui.bridge import AppBridge
+    from ui.widgets.tray_icon import TrayIcon
+
+    bus = EventBus()
+    bridge = AppBridge(bus)
+    monkeypatch.setattr(TrayIcon, "show", lambda self: None)
+    tray = TrayIcon(None, Mock(), bridge)
+    updates, callbacks = [], []
+    monkeypatch.setattr(tray, "setToolTip", lambda text: updates.append((get_ident(), text)))
+    bus.on(EVENT_STATUS_CHANGED, lambda **data: callbacks.append(get_ident()))
+    try:
+        bus.emit(EVENT_STATUS_CHANGED, status="running")
+        bus.flush()
+        assert len(callbacks) == 1 and callbacks[0] != get_ident()
+        assert not updates
+        qt_app.processEvents()
+        assert updates == [(get_ident(), "LLM Launcher — 运行中")]
+    finally:
+        bus.stop()
+        tray.deleteLater()

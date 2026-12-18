@@ -233,6 +233,9 @@ def test_构建helper使用当前解释器和项目内zig并传递退出码(
         captured["command"] = command
         captured["cwd"] = cwd
         captured["env"] = env
+        for key in ("ZIG_LOCAL_CACHE_DIR", "ZIG_GLOBAL_CACHE_DIR"):
+            cache = Path(env[key])
+            assert cache.parent.is_dir() and cache.parent.parent == output_dir
         return 17
 
     monkeypatch.setattr(build_module.subprocess, "call", fake_call)
@@ -255,6 +258,7 @@ def test_构建helper使用当前解释器和项目内zig并传递退出码(
         "--windows-console-mode=disable",
         "--enable-plugin=pyside6",
         "--include-data-dir=assets=assets",
+        "--include-data-files=LICENSE=LICENSE",
         "--windows-icon-from-ico=assets/icon.ico",
         f"--output-dir={output_dir}",
         "--output-filename=llm-launcher.exe",
@@ -268,3 +272,20 @@ def test_构建helper使用当前解释器和项目内zig并传递退出码(
     assert captured["env"]["NUITKA_CACHE_DIR"] == str(
         PROJECT_ROOT / "dist" / "nuitka-cache"
     )
+    assert not Path(captured["env"]["ZIG_LOCAL_CACHE_DIR"]).parent.exists()
+
+
+def test_构建拒绝包含旧常量的程序(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ziglang", types.ModuleType("ziglang"))
+    from scripts.build import verify_constants
+
+    constants = tmp_path / "main.build" / "blobs" / "__constant.bin"
+    exe = tmp_path / "main.dist" / "llm-launcher.exe"
+    constants.parent.mkdir(parents=True)
+    exe.parent.mkdir()
+    constants.write_bytes(b"new-data")
+    exe.write_bytes(b"header-old-data-end")
+    with pytest.raises(RuntimeError, match="常量数据"):
+        verify_constants(tmp_path)
+    exe.write_bytes(b"header-new-data-end")
+    verify_constants(tmp_path)

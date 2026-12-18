@@ -8,8 +8,8 @@ import winreg
 from PySide6.QtWidgets import QSystemTrayIcon, QMenu, QApplication
 from PySide6.QtGui import QIcon, QColor, QPixmap
 
-from core.events import EventBus, EVENT_STATUS_CHANGED
 from core.process_manager import ProcessSupervisor, ProcessStatus
+from ui.bridge import AppBridge
 
 _REGISTRY_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 _REG_VALUE_NAME = "LLMlauncher"
@@ -22,7 +22,7 @@ def _make_icon(color: str) -> QIcon:
 
 
 class TrayIcon(QSystemTrayIcon):
-    def __init__(self, window, supervisor: ProcessSupervisor, bus: EventBus):
+    def __init__(self, window, supervisor: ProcessSupervisor, bridge: AppBridge):
         # 延迟创建图标，确保 QApplication 已存在
         self._icons = {
             "running":  _make_icon("#1a9e6e"),
@@ -52,9 +52,9 @@ class TrayIcon(QSystemTrayIcon):
         self.setToolTip("LLM Launcher — 已停止")
         self.show()
 
-        bus.on(EVENT_STATUS_CHANGED, self._on_status)
+        bridge.status_changed.connect(self._on_status)
 
-    def _on_status(self, status: ProcessStatus, **kw):
+    def _on_status(self, status: str):
         if status == ProcessStatus.RUNNING:
             self.setIcon(self._icons["running"])
             self.setToolTip("LLM Launcher — 运行中")

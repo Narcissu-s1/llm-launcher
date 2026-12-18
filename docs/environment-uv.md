@@ -21,6 +21,28 @@
 Python 最低兼容声明仍为 3.10；本次开发与构建验收仅针对 Windows x64、固定的
 Python 3.14.7，不代表对全部声明版本做过测试。
 
+## 开发时按需查资料
+
+以下命令从项目根目录运行。启动、构建和内置帮助都不需要生成文档。
+
+| 任务 | 命令 |
+|---|---|
+| 查当前资料、按标题或报错取片段 | `uv run --locked python scripts/context.py L39` |
+| 查旧设计与报告 | `uv run --locked python scripts/context.py --history --file 2026-10-12-embedding-controls.md 实现与使用` |
+| 检查本机快照与缓存、技能记录和 Serena 状态 | `uv run --locked python scripts/context.py --local` |
+| 查别名、取值、默认、中文解释及来源行 | `uv run --locked python scripts/parameters.py show load-mode` |
+| 与旧快照比较 | `uv run --locked python scripts/parameters.py diff 旧快照.md` |
+| 检查手册 | `uv run --locked python scripts/parameters.py check` |
+| 比对 README 徽章、默认值和选项 | `uv run --locked python -m scripts.readme` |
+
+完整上游快照和两个 HTML 页沿用本地保存方式。参数查询需要 `docs/LLaMA.cpp HTTP Server.md`，中文卡片来自 `docs/llama-server-参数指南.html`。检查差异后，用 `parameters.py sync` 更新已有模板中的可识别字段，或给 `scripts.readme` 加 `--write`。新增卡片、别名冲突和人工解释需单独审阅。缺少本地资料时，pytest 仍运行固定样例，`-rs` 显示跳过原因。安装了 Node 和可用的 Playwright 时可单独运行 `node --test tests/requirements_page.test.cjs` 验证两页交互。
+
+项目代理在改动前运行 `uv run --locked python scripts/check.py begin`，完成工作记录和经验整理后运行 `uv run --locked python scripts/check.py finish`。检查按文件摘要比较本轮变动，测试失败可重试。只有确认功能未变时才用 `finish --no-behavior-change` 免除测试文件变更检查，测试仍会运行。人工评估用例质量与记录内容，用户测试并同意后才能提交。修改根规则时编辑 `AGENTS.md`，用 `scripts/check.py sync-rules` 同步另一入口。
+
+## 2026-12-18 构建与首次检出
+
+首次检出时测试会创建 `.pytest_cache`。本次排查发现，Zig 在新目录也可能复用旧的常量数据，导致打包成功后程序启动即退出。构建脚本为每次编译单独分配 Zig 缓存，结束时清理，并核对 EXE 包含本次生成的常量。这样会增加重复编译耗时。分发时保留整个 `main.dist` 目录，包括许可证和资源。
+
 ## 2026-09-14 迁移记录
 
 - 从全局 Python + pip 改为 uv 托管解释器、项目虚拟环境和锁文件。

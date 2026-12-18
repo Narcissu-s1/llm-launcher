@@ -17,6 +17,10 @@ from PySide6.QtCore import Signal
 from core.config import ConfigStore
 from core.process_manager import ProcessSupervisor, PortInUseError, ProcessError
 from ui.confirm_dialog import ConfirmDialog
+from ui.parameter_options import (
+    CONTEXT_SIZES, LOAD_MODES, PARALLEL_OPTIONS, POOLING_MODES,
+    ROUTER_EXTRA_SIZES, SERVER_DEFAULTS,
+)
 from ui.widgets.param_groups import (
     KVCacheParams, InferenceParams, SamplingParams,
     ReasoningParams, MultimodalParams, SecurityParams, SpeculativeParams,
@@ -118,23 +122,20 @@ class ControlPanel(QWidget):
         form = QFormLayout(basic)
         self._port = QSpinBox()
         self._port.setRange(1024, 65535)
-        self._port.setValue(8080)
         self._ctx = QComboBox()
-        self._ctx.addItems(["2048", "4096", "8192", "16384", "32768"])
-        # 路由模式下额外增加 64K~256K 的上下文选项
-        self._router_ctx_extra = ["65536", "131072", "262144"]
+        self._ctx.addItems(CONTEXT_SIZES)
         self._ngl = QSpinBox()
         self._ngl.setRange(-1, 9999)
         self._ngl.setSpecialValueText("auto")
         self._ngl.setValue(-1)
         self._load_mode = QComboBox()
-        self._load_mode.addItems(["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"])
+        self._load_mode.addItems(list(LOAD_MODES))
         self._load_mode.setToolTip(
             "模型文件加载方式。auto 由 llama-server 自动选择；"
             "mlock 和 mmap+mlock 会占用更多物理内存。"
         )
         self._np = QComboBox()
-        self._np.addItems(["1", "2", "4", "8"])
+        self._np.addItems(PARALLEL_OPTIONS)
         self._host = QComboBox()
         self._host.addItem("127.0.0.1（仅本机）", "127.0.0.1")
         self._host.addItem("0.0.0.0（局域网）", "0.0.0.0")
@@ -144,7 +145,7 @@ class ControlPanel(QWidget):
         self._embeddings = QCheckBox("嵌入服务模式")
         self._embeddings.setToolTip("--embeddings：仅用于专用嵌入模型；通过 /v1/embeddings 等接口获取向量")
         self._pooling = QComboBox()
-        self._pooling.addItems(["auto", "none", "mean", "cls", "last", "rank"])
+        self._pooling.addItems(POOLING_MODES)
         self._pooling.setToolTip(
             "--pooling：auto 由模型决定；mean 对 token 向量取平均；"
             "none 返回逐 token 向量，不能用于 /v1/embeddings"
@@ -286,10 +287,9 @@ class ControlPanel(QWidget):
         current = self._ctx.currentText()
         self._ctx.blockSignals(True)
         self._ctx.clear()
-        base = ["2048", "4096", "8192", "16384", "32768"]
+        self._ctx.addItems(CONTEXT_SIZES)
         if enabled:
-            base += self._router_ctx_extra
-        self._ctx.addItems(base)
+            self._ctx.addItems(ROUTER_EXTRA_SIZES)
         idx = self._ctx.findText(current)
         self._ctx.setCurrentIndex(idx if idx >= 0 else self._ctx.count() - 1)
         self._ctx.blockSignals(False)
@@ -332,10 +332,10 @@ class ControlPanel(QWidget):
         self._model_path.setText(self._config.get("model.last_path") or "")
         self._mmproj_path.setText(self._config.get("model.mmproj_path") or "")
         self._server_path.setText(self._config.get("app.llama_dir") or "")
-        self._port.setValue(self._config.get("server.port") or 8080)
+        self._port.setValue(self._config.get("server.port") or SERVER_DEFAULTS["port"])
         self._alias.setText(self._config.get("server.alias") or "")
         self._embeddings.setChecked(bool(self._config.get("server.embeddings")))
-        self._pooling.setCurrentText(self._config.get("server.pooling") or "auto")
+        self._pooling.setCurrentText(self._config.get("server.pooling") or SERVER_DEFAULTS["pooling"])
 
         # 路由模式
         router = bool(self._config.get("app.router_mode"))
@@ -348,11 +348,8 @@ class ControlPanel(QWidget):
         self._mmproj_path.setEnabled(not router)
         self._btn_browse_mmproj.setEnabled(not router)
 
-        # 路由模式下扩展上下文长度选项至 256K
-        if router:
-            self._ctx.addItems(self._router_ctx_extra)
-
-        ctx = str(self._config.get("server.context_size") or 4096)
+        # 路由模式的额外选项已由 setChecked 触发的信号加入。
+        ctx = str(self._config.get("server.context_size") or SERVER_DEFAULTS["context_size"])
         idx = self._ctx.findText(ctx)
         if idx >= 0:
             self._ctx.setCurrentIndex(idx)
@@ -360,16 +357,16 @@ class ControlPanel(QWidget):
         ngl = self._config.get("server.n_gpu_layers")
         self._ngl.setValue(-1 if ngl in (None, "auto") else int(ngl))
 
-        load_mode = self._config.get("server.load_mode") or "auto"
+        load_mode = self._config.get("server.load_mode") or SERVER_DEFAULTS["load_mode"]
         idx_load_mode = self._load_mode.findText(str(load_mode))
         self._load_mode.setCurrentIndex(idx_load_mode if idx_load_mode >= 0 else 0)
 
-        np_val = str(self._config.get("server.parallel") or 1)
+        np_val = str(self._config.get("server.parallel") or SERVER_DEFAULTS["parallel"])
         idx2 = self._np.findText(np_val)
         if idx2 >= 0:
             self._np.setCurrentIndex(idx2)
 
-        if self._model_path.text():
+        if not router and self._model_path.text():
             self._update_ctx_for_model(self._model_path.text())
 
     def _start(self):
@@ -472,7 +469,7 @@ class ControlPanel(QWidget):
         # 旧预设缺少这些字段时恢复默认，避免残留上一个嵌入模型的设置。
         self._alias.setText(preset.get("alias", ""))
         self._embeddings.setChecked(preset.get("embeddings", False))
-        self._pooling.setCurrentText(preset.get("pooling", "auto"))
+        self._pooling.setCurrentText(preset.get("pooling", SERVER_DEFAULTS["pooling"]))
         if "model_path" in preset:
             self._model_path.setText(preset["model_path"])
         if "port" in preset:
