@@ -239,6 +239,9 @@ class ProcessSupervisor:
             cmd.extend(["-ctv", params["cache_type_v"]])
         if "kv_unified" in params:
             cmd.append("--kv-unified" if params["kv_unified"] else "--no-kv-unified")
+        preempt = params.get("kv_unified_preempt")
+        if params.get("kv_unified") and preempt is not None:
+            cmd.append("--kv-unified-preempt" if preempt else "--no-kv-unified-preempt")
         if params.get("no_kv_offload", False):
             cmd.append("--no-kv-offload")
         fa = params.get("flash_attn", "auto")
@@ -253,6 +256,9 @@ class ProcessSupervisor:
         if params.get("cache_ram") is not None:
             cmd.extend(["--cache-ram", str(params["cache_ram"])])
 
+        if params.get("cache_disk") and params.get("cache_ram") != 0:
+            cmd.extend(["--cache-disk", _safe_path(params["cache_disk"])])
+
         # Phase 2 - 推理速度
         if params.get("threads", -1) != -1:
             cmd.extend(["-t", str(params["threads"])])
@@ -266,6 +272,8 @@ class ProcessSupervisor:
             cmd.extend(["--threads-http", str(params["threads_http"])])
         if params.get("n_cpu_moe", 0) != 0:
             cmd.extend(["--n-cpu-moe", str(params["n_cpu_moe"])])
+        if params.get("moe_cache_fit", False):
+            cmd.append("--moe-cache-fit")
         if params.get("no_warmup", False):
             cmd.append("--no-warmup")
         if not params.get("jinja", True):

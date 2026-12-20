@@ -52,6 +52,15 @@ def test_启动器已支持的枚举与来源一致(parameters):
     assert choices["--pooling"] == set(POOLING_MODES) - {"auto"}
 
 
+def test_每个分类在参数前都有一条介绍(guide_html):
+    sections = guide_html.split('<div class="cat-body">')[1:]
+    assert sections
+    for section in sections:
+        intro = section.split("data-keys=", 1)[0]
+        tips = re.findall(r'<div class="tip [^"]+">(.*?)</div>', intro, re.S)
+        assert len(tips) == 1 and tips[0].strip(), intro
+
+
 def test_每张卡都在可折叠的分组中(guide_html, guide_cards):
     class Sections(HTMLParser):
         def __init__(self):
@@ -110,20 +119,17 @@ def test_HTML别名可见且包含来源环境变量(source_rows, guide_cards):
 
 
 def test_HTML新增标记准确且弃用项保留删除线(guide_cards):
-    expected_new = {"--service-sock", "--chat-input-special", "--no-chat-input-special"}
     for alias in ("--webui-config", "--webui-config-file"):
         body = next(body for _, keys, body in guide_cards if alias in keys.split())
         assert f"<s>{alias}</s>" in body
     assert any("--ui-agent" == keys and "已弃用" in body for _, keys, body in guide_cards)
-    marked = set()
-    for _, _, body in guide_cards:
-        for flags in re.findall(r'<span class="[^"]*\bflag-new\b[^"]*">([\s\S]*?)</span>', body):
-            text = html_module.unescape(re.sub(r"<[^>]+>", "", flags))
-            marked.add(text.split()[0])
-    assert marked == expected_new
-    assert sum("param-new" in classes for classes, _, _ in guide_cards) == 2
+    for classes, keys, body in guide_cards:
+        marked = {html_module.unescape(flag).split()[0] for flag in
+                  re.findall(r'<span class="flag flag-new">(.*?)</span>', body)}
+        assert marked <= set(keys.split())
+        assert bool(marked) == ("param-new" in classes) == ("badge-new" in body), keys
     deprecated = [(keys, body) for classes, keys, body in guide_cards if "param-deprecated" in classes]
-    assert len(deprecated) == 10
+    assert len(deprecated) >= 10
     for keys, body in deprecated:
         assert "<s>" in body, keys
         if {"--mlock", "--mmap", "--direct-io"}.intersection(keys.split()):

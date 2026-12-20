@@ -57,6 +57,12 @@ class KVCacheParams(_CollapsibleGroup):
         self._ctk.setCurrentText(SERVER_DEFAULTS["cache_type_k"])
         self._ctv.setCurrentText(SERVER_DEFAULTS["cache_type_v"])
         self._kvu = QCheckBox("统一 KV 池"); self._kvu.setChecked(True)
+        self._kvu.setToolTip("启用统一 KV 池后，新版引擎在池满时默认暂停最新请求，稍后重新计算。")
+        self._preempt = QComboBox()
+        self._preempt.addItem("跟随引擎", None)
+        self._preempt.addItem("开启", True)
+        self._preempt.addItem("关闭", False)
+        self._preempt.setToolTip("统一 KV 池满时暂停最新请求，稍后重算。跟随引擎时不传参。")
         self._no_kv_offload = QCheckBox("KV 不放 GPU")
         self._fa = QComboBox(); self._fa.addItems(["auto", "on", "off"])
         self._cache_prompt = QCheckBox("Prompt Cache"); self._cache_prompt.setChecked(True)
@@ -64,18 +70,46 @@ class KVCacheParams(_CollapsibleGroup):
         self._cache_ram = QSpinBox(); self._cache_ram.setRange(-1, 999999)
         self._cache_ram.setValue(SERVER_DEFAULTS["cache_ram"])
         self._cache_ram.setToolTip("-1 = 无上限；0 = 禁用；启用本组后按界面值传参，决策模型上游默认 0")
+        self._cache_disk = QLineEdit()
+        self._cache_disk.setPlaceholderText("留空禁用，需要 RAM 缓存")
+        self._cache_disk.setToolTip("磁盘提示缓存目录（--cache-disk），重启后可复用")
+        self._browse_disk = QPushButton("…")
+        self._browse_disk.setFixedWidth(32)
+        self._browse_disk.setToolTip("选择磁盘缓存目录")
+        self._browse_disk.clicked.connect(self._choose_disk)
+        disk_row = QHBoxLayout()
+        disk_row.addWidget(self._cache_disk)
+        disk_row.addWidget(self._browse_disk)
         form.addRow("KV-K 量化 (-ctk)", self._ctk)
         form.addRow("KV-V 量化 (-ctv)", self._ctv)
         form.addRow("", self._kvu)
+        form.addRow("统一 KV 抢占", self._preempt)
         form.addRow("", self._no_kv_offload)
         form.addRow("Flash Attention (-fa)", self._fa)
         form.addRow("", self._cache_prompt)
         form.addRow("", self._cache_idle)
         form.addRow("Cache RAM (MiB)", self._cache_ram)
+        form.addRow("磁盘缓存目录", disk_row)
+        self._kvu.toggled.connect(self._update_dependencies)
+        self._cache_ram.valueChanged.connect(self._update_dependencies)
+        self.toggled.connect(self._update_dependencies)
         self._init_done()
+
+    def _update_dependencies(self):
+        self._preempt.setEnabled(self.isChecked() and self._kvu.isChecked())
+        disk_enabled = self.isChecked() and self._cache_ram.value() != 0
+        self._cache_disk.setEnabled(disk_enabled)
+        self._browse_disk.setEnabled(disk_enabled)
+
+    def _choose_disk(self):
+        path = QFileDialog.getExistingDirectory(self, "选择磁盘缓存目录", self._cache_disk.text())
+        if path:
+            self._cache_disk.setText(path)
 
     def _collect(self):
         return {
+            "cache_disk": self._cache_disk.text().strip() if self._cache_ram.value() else "",
+            "kv_unified_preempt": self._preempt.currentData() if self._kvu.isChecked() else None,
             "ctk": self._ctk.currentText(),
             "ctv": self._ctv.currentText(),
             "kvu": self._kvu.isChecked(),
@@ -88,6 +122,9 @@ class KVCacheParams(_CollapsibleGroup):
 
     def restore_params(self, d: dict):
         super().restore_params(d)
+        self._cache_disk.setText(d.get("cache_disk", ""))
+        preempt = d.get("kv_unified_preempt")
+        self._preempt.setCurrentIndex(0 if preempt is None else self._preempt.findData(preempt))
         if "ctk" in d: self._ctk.setCurrentText(d["ctk"])
         if "ctv" in d: self._ctv.setCurrentText(d["ctv"])
         if "kvu" in d: self._kvu.setChecked(d["kvu"])
@@ -112,6 +149,8 @@ class InferenceParams(_CollapsibleGroup):
         self._ubatch = QSpinBox(); self._ubatch.setRange(1, 65536); self._ubatch.setValue(512)
         self._threads_http = QSpinBox(); self._threads_http.setRange(-1, 256); self._threads_http.setValue(-1)
         self._n_cpu_moe = QSpinBox(); self._n_cpu_moe.setRange(0, 256); self._n_cpu_moe.setValue(0)
+        self._moe_cache_fit = QCheckBox("自动配置 MoE 缓存")
+        self._moe_cache_fit.setToolTip("--moe-cache-fit 根据可用内存和 CPU 自动选择未指定的参数，手动设置优先")
         self._no_warmup = QCheckBox("跳过预热")
         self._context_shift = QCheckBox("上下文滑动 (--context-shift)"); self._context_shift.setChecked(False)
         self._keep = QSpinBox(); self._keep.setRange(-1, 131072); self._keep.setValue(0)
@@ -123,6 +162,7 @@ class InferenceParams(_CollapsibleGroup):
         form.addRow("物理批大小 (-ub)", self._ubatch)
         form.addRow("HTTP 线程数", self._threads_http)
         form.addRow("CPU MoE 层数", self._n_cpu_moe)
+        form.addRow("", self._moe_cache_fit)
         form.addRow("", self._no_warmup)
         form.addRow("", self._context_shift)
         form.addRow("保护前缀 (--keep)", self._keep)
@@ -137,6 +177,7 @@ class InferenceParams(_CollapsibleGroup):
             "ubatch_size": self._ubatch.value() if self._ubatch.value() != 512 else None,
             "threads_http": self._threads_http.value() if self._threads_http.value() != -1 else None,
             "n_cpu_moe": self._n_cpu_moe.value() if self._n_cpu_moe.value() != 0 else None,
+            "moe_cache_fit": self._moe_cache_fit.isChecked(),
             "no_warmup": self._no_warmup.isChecked(),
             "context_shift": self._context_shift.isChecked(),
             "keep": self._keep.value(),
@@ -151,6 +192,7 @@ class InferenceParams(_CollapsibleGroup):
         if "ubatch_size" in d: self._ubatch.setValue(d["ubatch_size"])
         if "threads_http" in d and d["threads_http"]: self._threads_http.setValue(d["threads_http"])
         if "n_cpu_moe" in d and d["n_cpu_moe"]: self._n_cpu_moe.setValue(d["n_cpu_moe"])
+        self._moe_cache_fit.setChecked(d.get("moe_cache_fit", False))
         if "no_warmup" in d: self._no_warmup.setChecked(d["no_warmup"])
         if "context_shift" in d: self._context_shift.setChecked(d["context_shift"])
         if "keep" in d: self._keep.setValue(d["keep"])

@@ -9,7 +9,7 @@ import pytest
 from core._version import __version__
 from core.config import DEFAULT_CONFIG
 from scripts.readme import render
-from ui.parameter_options import CACHE_TYPES, LOAD_MODES
+from ui.parameter_options import LOAD_MODES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,9 +47,14 @@ def test_启动器参数表与默认配置一致():
     for label, key in fields.items():
         assert f"| {label} | {defaults[key]} |" in table
     assert "、".join(LOAD_MODES) in table
-    assert f"{len(CACHE_TYPES)} 种 K/V 缓存类型" in README
-    assert f"读写超时默认 {defaults['timeout']} 秒" in README
-    assert f"温度 {defaults['temp']}、Top-P {defaults['top_p']}、重复惩罚 {defaults['repeat_penalty']}" in README
+
+
+def test_高级参数按面板分组并指向内置指南():
+    section = README.split("### 高级参数", 1)[1].split("\n---", 1)[0]
+    groups = re.findall(r"^\| ([^|]+) \| ", section, re.M)[2:]
+    assert groups == ["KV Cache 与显存", "推理速度", "采样参数", "聊天模板与思考/推理",
+                      "多模态", "安全与访问控制", "投机解码"]
+    assert "右上角" in section and "参数指南" in section
 
 
 def test_本地截图和相对链接可访问():

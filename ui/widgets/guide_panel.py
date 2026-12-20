@@ -122,7 +122,10 @@ _SECTIONS = [
          f"K / V 缓存类型均可选 {'、'.join(CACHE_TYPES)}。浮点类型保留较高精度；量化类型可节省缓存空间，收益与模型和后端有关。"),
         ("统一 KV 池  -kvu",
          "开启（默认勾选）",
-         "多个并发 slot 共享同一 KV 池。勾选后明确传入 --kv-unified，取消勾选传入 --no-kv-unified；分组未启用时交给上游决定（自动槽位时默认启用）。"),
+         "多个并发 slot 共享同一 KV 池。新版引擎默认启用 --kv-unified-preempt，池满时暂停最新请求，稍后重新计算。勾选后明确传入 --kv-unified，取消勾选传入 --no-kv-unified；分组未启用时交给上游决定（自动槽位时默认启用）。"),
+        ("统一 KV 抢占  --kv-unified-preempt / --no-kv-unified-preempt",
+         "跟随引擎（不传参）",
+         "仅在统一 KV 池开启时可选。开启后池满时暂停最新请求，稍后重算。关闭时明确传入反向开关。"),
         ("KV 不放 GPU  --no-kv-offload",
          "关闭",
          "强制 KV Cache 保留在 CPU 内存，适合 GPU 显存极度紧张时牺牲速度换稳定性。"),
@@ -135,6 +138,9 @@ _SECTIONS = [
         ("缓存空闲 Slot  --cache-idle-slots",
          "开启（默认勾选）",
          "新任务到来时将空闲 slot 保存到 prompt cache；统一 KV 模式下随后清空该 slot。需要启用 cache-ram。"),
+        ("磁盘缓存目录  -cdisk / --cache-disk",
+         "留空禁用",
+         "选择目录后可在重启后复用提示缓存。Cache RAM 为 0 时不传目录，-1 表示不限制内存缓存大小。"),
         ("Cache RAM 上限  --cache-ram",
          f"{SERVER_DEFAULTS['cache_ram']} MiB",
          "启用本组时明确传入缓存上限。未启用时，决策模型默认 0，其他模型默认 8192 MiB。-1 = 无上限，0 = 禁用；超出上限后旧缓存会被逐出。"),
@@ -155,6 +161,9 @@ _SECTIONS = [
         ("HTTP 线程  --threads-http",
          "-1（自动）",
          "处理 HTTP 请求的线程数。高并发（-np > 4）时可适当提高，-1 = 自动。"),
+        ("自动配置 MoE 缓存  --moe-cache-fit",
+         "关闭",
+         "按可用内存和 CPU 自动选择未指定的专家缓存、加载模式、线程数和批大小。命令中明确指定的值优先。"),
         ("CPU MoE 层数  --n-cpu-moe",
          "0（不传参），范围 0 ~ 模型层数",
          "让前 N 层 MoE 权重保留在 CPU，减少显存占用。0 = 不额外保留；1~N = 指定保留层数，切换模型后数值上限自动按 block_count 更新。数值越大越省显存但速度越慢。"),
@@ -309,7 +318,7 @@ class GuidePanel(QWidget):
         layout.addWidget(title)
 
         subtitle = QLabel(
-            "依据 docs/LLaMA.cpp HTTP Server.md 同步（2026-12-15）。此处默认值为启动器界面值。"
+            "依据 docs/LLaMA.cpp HTTP Server.md 同步（2026-12-20）。此处默认值为启动器界面值。"
             "高级参数分组默认折叠，勾选后才会传入命令行；"
             "未勾选的分组使用 llama.cpp 内置默认值。"
         )

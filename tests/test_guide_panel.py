@@ -23,6 +23,9 @@ def test_内置参数说明覆盖当前可调参数():
 
     for flag in [
         "--n-cpu-moe",
+        "--moe-cache-fit",
+        "-cdisk / --cache-disk",
+        "--kv-unified-preempt / --no-kv-unified-preempt",
         "--spec-type",
         "--spec-draft-n-max",
         "--spec-draft-n-min",
@@ -101,6 +104,7 @@ def test_内置指南说明同步后的默认和特殊取值():
     for value in ["draft-dflash", "draft-dspark", "draft-dflash2", "draft-lilicorr", "f8_e4m3", "iq4_nl", "bf16", "无上限", "0 = 禁用",
                   "-1 = 保留全部", "3600 秒（默认）", "关闭（与上游默认一致）"]:
         assert value in text
+    assert "--kv-unified-preempt" in text and "暂停最新请求" in text
     assert "空闲 Slot 复活" not in text
     assert "思考内容保持未解析状态并留在 message.content" in text
     assert "不在响应中输出思考内容" not in text

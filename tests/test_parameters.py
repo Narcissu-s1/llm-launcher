@@ -121,3 +121,15 @@ def test_写入失败保留原手册并清理临时文件(tmp_path, monkeypatch)
         parameters.sync(parameters.parse_help(HELP), path, write=True)
     assert path.read_bytes() == GUIDE.encode()
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_接入标记按别名同步并随命令变化(monkeypatch):
+    rows = parameters.parse_help(HELP)
+    monkeypatch.setattr(parameters, "launcher_flags", lambda: {"-fit"})
+    guide, _ = parameters.render(rows, GUIDE)
+    assert ">已接入</span>" in guide and "flag-new" in guide
+    monkeypatch.setattr(parameters, "launcher_flags", lambda: set())
+    updated, pending = parameters.render(rows, guide)
+    assert pending == ["-fit --fit"]
+    assert "已接入" not in updated and updated.count("未接入") == 1
+    assert parameters.render(rows, updated) == (updated, [])

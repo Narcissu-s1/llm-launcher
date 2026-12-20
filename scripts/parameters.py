@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 from dataclasses import asdict, dataclass
 import html
 import json
@@ -200,8 +201,30 @@ def _update_card(body: str, param: Parameter) -> str:
     return head + rest
 
 
+def launcher_flags() -> set[str]:
+    """直接读取启动命令使用的参数名，离线同步无需安装界面依赖。"""
+    source = DOCS.parent / "core" / "process_manager.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    method = next(node for node in ast.walk(tree)
+                  if isinstance(node, ast.FunctionDef) and node.name == "_build_command")
+    return {node.value for node in ast.walk(method)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and FLAG.fullmatch(node.value)}
+
+
+def _mark_support(body: str, supported: bool) -> str:
+    head = '<div class="param-head">'
+    if head not in body:
+        return body
+    body = re.sub(r'<span class="badge badge-launcher-[a-z]+">[^<]*</span>', '', body, count=1)
+    status, label = ("yes", "已接入") if supported else ("no", "未接入")
+    badge = f'<span class="badge badge-launcher-{status}">{label}</span>'
+    return body.replace(head, head + badge, 1)
+
+
 def render(rows: list[Parameter], guide: str) -> tuple[str, list[str]]:
     index = by_flag(rows)
+    supported = launcher_flags()
     missing = set(index)
     changed, problems, chunks = [], [], []
     for start, body in cards(guide):
@@ -210,7 +233,10 @@ def render(rows: list[Parameter], guide: str) -> tuple[str, list[str]]:
         matches = {index[f] for f in flags if f in index}
         chunks.append(guide[:start.end()] if not chunks else start[0])
         if not matches and "param-deprecated" in start[1]:
-            chunks.append(body)
+            generated = _mark_support(body, False)
+            if generated != body:
+                changed.append(start[2])
+            chunks.append(generated)
             continue
         try:
             if len(matches) != 1:
@@ -219,6 +245,7 @@ def render(rows: list[Parameter], guide: str) -> tuple[str, list[str]]:
             if set(flags) != set(param.flags) or len(flags) != len(param.flags):
                 raise ValueError("检索键集合变化，请核对别名")
             generated = _update_card(body, param)
+            generated = _mark_support(generated, not supported.isdisjoint(flags))
             if generated != body:
                 changed.append(start[2])
             chunks.append(generated)

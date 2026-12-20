@@ -492,3 +492,38 @@ def test_浏览选择模型后更新参数上限(control):
 
     assert control._ngl.maximum() == 72
     assert control._inf_params._n_cpu_moe.maximum() == 72
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_缓存控制预设和命令(control, enabled):
+    from core.events import EventBus
+    from core.process_manager import ProcessSupervisor
+
+    supervisor = ProcessSupervisor(EventBus())
+    kv = control._kv_params
+    kv.setChecked(True)
+    control._inf_params.setChecked(True)
+    control._inf_params._moe_cache_fit.setChecked(True)
+    kv._cache_disk.setText("D:/缓存 目录")
+    kv._preempt.setCurrentText("开启" if enabled else "关闭")
+    control._config.save_preset("cache", control.collect_params())
+    control._restore_from_preset({"model_path": "old.gguf"})
+    old = supervisor._build_command(control.collect_params())
+    assert not {"--moe-cache-fit", "--cache-disk", "--kv-unified-preempt",
+                "--no-kv-unified-preempt"}.intersection(old)
+
+    control._restore_from_preset(control._config.get_presets()["cache"])
+    cmd = supervisor._build_command(control.collect_params())
+    assert "--moe-cache-fit" in cmd
+    assert cmd[cmd.index("--cache-disk") + 1] == "D:/缓存 目录"
+    assert ("--kv-unified-preempt" in cmd) == enabled
+    assert ("--no-kv-unified-preempt" in cmd) != enabled
+
+    kv._cache_ram.setValue(0)
+    kv._kvu.setChecked(False)
+    kv.setChecked(False)
+    kv.setChecked(True)
+    assert not kv._preempt.isEnabled()
+    assert not kv._cache_disk.isEnabled() and not kv._browse_disk.isEnabled()
+    cmd = supervisor._build_command(control.collect_params())
+    assert not {"--cache-disk", "--kv-unified-preempt", "--no-kv-unified-preempt"}.intersection(cmd)
