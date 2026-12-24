@@ -1,4 +1,4 @@
-"""上游参数适配。用 python -m scripts.upstream prepare 开始，详见 scripts/upstream.md。"""
+"""更新 llama Service 参数。用 python -m scripts.upstream prepare 开始，详见 scripts/upstream.md。"""
 
 import argparse
 import difflib
