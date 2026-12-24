@@ -1,22 +1,11 @@
 """全局样式交互测试"""
 
-import os
-import sys
-
-import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QSpinBox, QStyle, QStyleOptionSpinBox
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from PySide6.QtWidgets import QSpinBox, QStyle, QStyleOptionSpinBox
 
 
-@pytest.fixture(scope="session")
-def qt_app():
-    return QApplication.instance() or QApplication(sys.argv)
-
-
-def test_spinbox增大按钮有足够命中宽度(qt_app):
+def test_spinbox增大按钮有足够命中宽度(qapp):
     """全局样式不应把 spinbox 右侧增大按钮压得过窄"""
     from ui import styles
 
@@ -24,7 +13,7 @@ def test_spinbox增大按钮有足够命中宽度(qt_app):
     spin.setStyleSheet(styles.LIGHT_THEME)
     spin.resize(120, 36)
     spin.show()
-    qt_app.processEvents()
+    qapp.processEvents()
 
     opt = QStyleOptionSpinBox()
     spin.initStyleOption(opt)
@@ -46,3 +35,4 @@ def test_spinbox增大按钮有足够命中宽度(qt_app):
     )
 
     assert spin.value() == before + 1
+    spin.close()

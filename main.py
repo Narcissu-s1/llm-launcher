@@ -6,6 +6,10 @@ import os
 import logging
 import traceback
 
+if len(sys.argv) > 1 and sys.argv[1] == "--autotune-tool":
+    from core.autotune.tools import run_bundled_tool
+    raise SystemExit(run_bundled_tool(sys.argv[2:]))
+
 # 崩溃日志写到 exe 同目录的 crash.log
 _base = os.path.dirname(os.path.abspath(sys.argv[0]))
 _log_path = os.path.join(_base, "crash.log")

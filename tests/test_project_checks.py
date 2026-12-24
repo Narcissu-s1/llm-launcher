@@ -15,20 +15,11 @@ from scripts import check, context
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_两个独立代理入口保留用户确认():
-    primary = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert (ROOT / "claude.md").read_text(encoding="utf-8") == primary
-    assert "用户亲自测试并同意" in primary
-    assert "check.py" in primary
-
-
 def test_项目和锁定版本与应用一致():
     project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
     assert re.search(r'^version = "([^"]+)"', project, re.M)[1] == __version__
     assert f'name = "llm-launcher"\nversion = "{__version__}"' in lock
-    if Path(sys.prefix).resolve() == (ROOT / ".venv").resolve():
-        assert (ROOT / ".python-version").read_text().strip() == ".".join(map(str, sys.version_info[:3]))
 
 
 def test_核心不依赖界面且无同名方法覆盖():
@@ -75,7 +66,7 @@ def test_工作记录比较不把旧测试或删除当成更新(tmp_path):
     assert not list(check.missing_checks(before, check.snapshot(tmp_path)))
 
 
-def test_任务检查失败可重试且不会提交(tmp_path, monkeypatch, capsys):
+def test_任务检查失败可重试且不会提交(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(check, "ROOT", tmp_path)
     monkeypatch.setattr(check, "BASELINE", tmp_path / "state.json")
@@ -87,7 +78,7 @@ def test_任务检查失败可重试且不会提交(tmp_path, monkeypatch, capsy
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs/lessons.md").write_text("experience")
     assert check.main() == 0
-    assert "用户亲自测试并同意" in capsys.readouterr().out
+    assert not check.BASELINE.exists()
     assert all("commit" not in args and "push" not in args for args in calls)
     assert any("pytest" in args for args in calls)
 

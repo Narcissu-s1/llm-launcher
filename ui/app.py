@@ -1,6 +1,7 @@
 import logging
 import os
 import sys
+from pathlib import Path
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QSplitter,
     QTabWidget, QFrame, QLabel, QSizePolicy
@@ -21,7 +22,8 @@ from ui.widgets.download_panel import DownloadPanel
 from ui.widgets.chat_panel import ChatPanel
 from ui.widgets.guide_panel import GuidePanel
 from ui.widgets.usage_guide_panel import UsageGuidePanel
-from ui.widgets.bench_panel import BenchPanel
+from ui.autotune_controller import AutoTuneController
+from ui.widgets.autotune_panel import AutoTunePanel
 from ui.widgets.tray_icon import TrayIcon
 
 logger = logging.getLogger(__name__)
@@ -47,6 +49,7 @@ class LlamaLauncherApp(QMainWindow):
         self._connect_signals()
         self._restore_geometry()
         self._tray = TrayIcon(self, self._supervisor, self._bridge)
+        self._tuning = AutoTuneController(self, Path(_base) / "autotune_history")
 
         # 启动后台检查更新（不阻塞 UI）
         check_update_async(self._on_update_info)
@@ -83,12 +86,12 @@ class LlamaLauncherApp(QMainWindow):
         self._chat = ChatPanel(self._config)
         self._usage_guide = UsageGuidePanel()
         self._guide = GuidePanel()
-        self._bench = BenchPanel(self._config, self._library)
+        self._autotune = AutoTunePanel()
         self._right_tabs.addTab(self._log_panel, "日志")
         self._right_tabs.addTab(self._library, "模型库")
         self._right_tabs.addTab(self._download, "下载")
         self._right_tabs.addTab(self._chat, "聊天")
-        self._right_tabs.addTab(self._bench, "Bench")
+        self._right_tabs.addTab(self._autotune, "自动调优")
         self._right_tabs.tabBar().setExpanding(False)
 
         # 使用指南 + 参数指南 作为右上角 cornerWidget，视觉上在最右侧

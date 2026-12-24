@@ -57,6 +57,7 @@ class ProcessSupervisor:
         self._pid: int | None = None
         self._status = ProcessStatus.STOPPED
         self._process: subprocess.Popen | None = None
+        self._running_params: dict = {}
         self._poll_thread: threading.Thread | None = None
         self._poll_stop = threading.Event()
         self._last_logs: deque[str] = deque(maxlen=self._LOG_BUFFER_SIZE)
@@ -70,6 +71,11 @@ class ProcessSupervisor:
     def pid(self) -> int | None:
         """获取当前管理的 PID"""
         return self._pid
+
+    @property
+    def running_params(self) -> dict | None:
+        """仅返回本启动器实际启动时的参数，供调优结束后恢复。"""
+        return self._running_params.copy() if self._pid and self._running_params else None
 
     def start(self, params: dict) -> int:
         """启动 llama-server 进程
@@ -92,9 +98,11 @@ class ProcessSupervisor:
         self._check_port(port)
 
         cmd = self._build_command(params)
-        logger.info("启动命令: %s", " ".join(cmd))
+        display = ["******" if i and cmd[i - 1] == "--api-key" else arg
+                   for i, arg in enumerate(cmd)]
+        logger.info("启动命令: %s", " ".join(display))
         self._event_bus.emit(EVENT_LOG_LINE, line=">>> 启动命令:")
-        for arg in cmd:
+        for arg in display:
             self._event_bus.emit(EVENT_LOG_LINE, line=f"    {arg}")
 
         creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -118,6 +126,7 @@ class ProcessSupervisor:
             raise ProcessError("没有权限执行 llama-server.exe，请检查文件权限")
 
         self._pid = self._process.pid
+        self._running_params = params.copy()
         self._set_status(ProcessStatus.STARTING)
         self._last_logs.clear()
 
@@ -127,32 +136,40 @@ class ProcessSupervisor:
 
         return self._pid
 
-    def stop(self) -> None:
+    def stop(self) -> bool:
         """停止 llama-server 进程
 
         优雅终止（SIGTERM）→ 等待 → 强杀（SIGKILL）
         """
         if self._pid is None:
-            return
+            return True
 
-        # 先通知轮询线程停止
-        self._poll_stop.set()
-
+        # 优先使用原进程句柄。未能停止时继续跟踪，禁止调优器叠加加载模型。
         try:
-            proc = psutil.Process(self._pid)
-            if proc.is_running():
+            proc = self._process or psutil.Process(self._pid)
+            if self._process is None or proc.poll() is None:
                 proc.terminate()
+                self._poll_stop.set()
                 try:
                     proc.wait(timeout=self._STOP_GRACE_PERIOD)
-                except psutil.TimeoutExpired:
+                except (psutil.TimeoutExpired, subprocess.TimeoutExpired):
                     proc.kill()
                     proc.wait(timeout=2)
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
+        except (psutil.NoSuchProcess, ProcessLookupError):
             pass
-        finally:
-            self._pid = None
-            self._process = None
-            self._set_status(ProcessStatus.STOPPED)
+        except (psutil.Error, OSError, subprocess.TimeoutExpired):
+            if self._process is None or self._process.poll() is None:
+                self._poll_stop.clear()
+                logger.warning("无法确认服务已退出，保留原进程状态")
+                return False
+        self._poll_stop.set()
+        if self._poll_thread and self._poll_thread is not threading.current_thread():
+            self._poll_thread.join(timeout=2)
+        self._pid = None
+        self._running_params = {}
+        self._process = None
+        self._set_status(ProcessStatus.STOPPED)
+        return True
 
     def _force_kill_on_exit(self) -> None:
         """atexit 回调：Python 退出时强杀子进程，防止孤儿进程占用端口"""
@@ -180,7 +197,8 @@ class ProcessSupervisor:
         finally:
             sock.close()
 
-    def _build_command(self, params: dict) -> list[str]:
+    @staticmethod
+    def _build_command(params: dict) -> list[str]:
         """根据参数构建 llama-server 命令行
 
         Windows 下路径中的反斜杠 + 中文字符在 subprocess 传参时可能被错误转码，
@@ -237,20 +255,22 @@ class ProcessSupervisor:
             cmd.extend(["-ctk", params["cache_type_k"]])
         if params.get("cache_type_v", "f16") != "f16":
             cmd.extend(["-ctv", params["cache_type_v"]])
-        if "kv_unified" in params:
+        if params.get("kv_unified") is not None:
             cmd.append("--kv-unified" if params["kv_unified"] else "--no-kv-unified")
         preempt = params.get("kv_unified_preempt")
         if params.get("kv_unified") and preempt is not None:
             cmd.append("--kv-unified-preempt" if preempt else "--no-kv-unified-preempt")
-        if params.get("no_kv_offload", False):
-            cmd.append("--no-kv-offload")
+        kv_offload = params.get("no_kv_offload")
+        if kv_offload is not None:
+            cmd.append("--no-kv-offload" if kv_offload else "--kv-offload")
         fa = params.get("flash_attn", "auto")
         if isinstance(fa, bool):
             fa = "on" if fa else "off"
         if fa != "auto":
             cmd.extend(["-fa", str(fa)])
-        if not params.get("cache_prompt", True):
-            cmd.append("--no-cache-prompt")
+        cache_prompt = params.get("cache_prompt")
+        if cache_prompt is not None:
+            cmd.append("--cache-prompt" if cache_prompt else "--no-cache-prompt")
         if not params.get("cache_idle_slots", True):
             cmd.append("--no-cache-idle-slots")
         if params.get("cache_ram") is not None:
@@ -274,6 +294,10 @@ class ProcessSupervisor:
             cmd.extend(["--n-cpu-moe", str(params["n_cpu_moe"])])
         if params.get("moe_cache_fit", False):
             cmd.append("--moe-cache-fit")
+        if params.get("moe_cache_mib") is not None:
+            cmd.extend(["--moe-cache-mib", str(params["moe_cache_mib"])])
+        if params.get("moe_cache_cpu_share") is not None:
+            cmd.extend(["--moe-cache-cpu-share", str(params["moe_cache_cpu_share"])])
         if params.get("no_warmup", False):
             cmd.append("--no-warmup")
         if not params.get("jinja", True):
@@ -341,8 +365,11 @@ class ProcessSupervisor:
             cmd.extend(["--tools", "all"])
 
         # 投机解码
-        if params.get("spec_type", "none") != "none":
-            cmd.extend(["--spec-type", params["spec_type"]])
+        spec_type = params.get("spec_type")
+        if spec_type == "none":
+            return cmd
+        if spec_type not in (None, "auto"):
+            cmd.extend(["--spec-type", spec_type])
         if params.get("spec_draft_n_max", 3) != 3:
             cmd.extend(["--spec-draft-n-max", str(params["spec_draft_n_max"])])
         if params.get("spec_draft_n_min", 0) != 0:

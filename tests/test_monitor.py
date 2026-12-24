@@ -1,8 +1,4 @@
-import sys
-import os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 
 def test_GPU检测失败时不崩溃():

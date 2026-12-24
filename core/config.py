@@ -36,6 +36,8 @@ DEFAULT_CONFIG = {
         "kv_unified_preempt": None,  # 跟随引擎
         "cache_disk": "",            # 磁盘提示缓存目录
         "moe_cache_fit": False,      # 自动配置 MoE 缓存
+        "moe_cache_mib": None,
+        "moe_cache_cpu_share": None,
         "kv_unified": True,      # 使用统一 KV 缓存
         "no_kv_offload": False,  # 禁用 KV 缓存卸载到 GPU
         "flash_attn": "auto",    # Flash Attention (on/off/auto)

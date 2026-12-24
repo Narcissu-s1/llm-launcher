@@ -36,6 +36,8 @@ def main():
         "--windows-console-mode=disable", "--enable-plugin=pyside6",
         "--include-data-dir=assets=assets",
         "--include-data-files=LICENSE=LICENSE",
+        "--include-data-files=core/autotune/vendor/LICENSE=core/autotune/vendor/LICENSE",
+        "--include-data-files=core/autotune/vendor/README.md=core/autotune/vendor/README.md",
         "--windows-icon-from-ico=assets/icon.ico",
         f"--output-dir={args.output_dir}",
         "--output-filename=llm-launcher.exe", "main.py",

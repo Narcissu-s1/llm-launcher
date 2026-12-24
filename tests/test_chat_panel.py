@@ -1,21 +1,10 @@
 """聊天面板 Markdown 渲染测试。"""
 
-import os
-import sys
-
 import pytest
-from PySide6.QtWidgets import QApplication
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-
-@pytest.fixture(scope="session")
-def qt_app():
-    return QApplication.instance() or QApplication(sys.argv)
 
 
 @pytest.fixture
-def panel(qt_app, tmp_path):
+def panel(qapp, tmp_path):
     from core.config import ConfigStore
     from ui.widgets.chat_panel import ChatPanel
 

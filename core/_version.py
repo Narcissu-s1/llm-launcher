@@ -1,7 +1,4 @@
 # core/_version.py
-"""应用版本号。
+"""应用版本号，与 pyproject.toml 和 uv.lock 同步。"""
 
-发布流程：CI 打包时通过 `-D__version__=...` 或直接修改此文件。
-"""
-
-__version__ = "1.3.1"
+__version__ = "1.4.0"

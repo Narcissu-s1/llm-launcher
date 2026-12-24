@@ -43,7 +43,10 @@ class TrayIcon(QSystemTrayIcon):
         act_quit = menu.addAction("退出")
 
         self._act_show.triggered.connect(self._show_window)
-        self._act_start.triggered.connect(lambda: supervisor.start({}))
+        if window is not None:
+            self._act_start.triggered.connect(window._control._start)
+        else:
+            self._act_start.setEnabled(False)
         self._act_stop.triggered.connect(supervisor.stop)
         act_quit.triggered.connect(self._quit)
         self.activated.connect(self._on_activated)
@@ -53,6 +56,10 @@ class TrayIcon(QSystemTrayIcon):
         self.show()
 
         bridge.status_changed.connect(self._on_status)
+
+    def set_busy(self, busy: bool):
+        self._act_start.setEnabled(not busy)
+        self._act_stop.setEnabled(not busy)
 
     def _on_status(self, status: str):
         if status == ProcessStatus.RUNNING:

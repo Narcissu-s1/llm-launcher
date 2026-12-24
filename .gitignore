@@ -39,6 +39,7 @@ skills-lock.json
 gguf_info.py
 
 # 文档输出
+/autotune_history/
 docs/*
 !docs/environment-uv.md
 

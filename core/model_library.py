@@ -44,6 +44,7 @@ class ModelInfo:
     architecture: str = ""
     context_length: int = 0      # 模型最大上下文长度（token）
     block_count: int = 0         # Transformer 层数（--n-gpu-layers 上限）
+    expert_count: int = 0        # MoE 每层专家数
 
 
 def scan_directory(directory: str) -> list[ModelInfo]:
@@ -129,6 +130,8 @@ def _parse_gguf(path: str) -> ModelInfo:
         blk_key = f"{arch}.block_count" if arch else ""
         if blk_key and blk_key in meta:
             info.block_count = int(meta[blk_key])
+        if arch:
+            info.expert_count = int(meta.get(f"{arch}.expert_count", 0))
 
         # 兜底：metadata 中的 parameter_count
         if info.param_count == 0:
@@ -162,7 +165,7 @@ def _read_metadata(f, kv_count: int) -> dict:
         if (key in _INTERESTING
                 or key.endswith(".parameter_count")
                 or key.endswith(".context_length")
-                or key.endswith(".block_count")):
+                or key.endswith((".block_count", ".expert_count"))):
             meta[key] = value
         if key == "general.architecture" and isinstance(value, str):
             _INTERESTING.add(f"{value}.parameter_count")
@@ -194,6 +197,54 @@ def _read_value(f, vtype: int):
     if len(fmt) == 1:
         return struct.unpack(f"<{fmt}", data)[0]
     return data
+
+
+def iter_gguf_fields(path, include):
+    """只读取所选 GGUF 头部字段。数组返回元素个数，不加载元素。"""
+    try:
+        with open(path, "rb") as f:
+            magic, version, _, fields = struct.unpack("<4sIQQ", f.read(24))
+            if magic != _GGUF_MAGIC or version not in (2, 3):
+                return
+            for _ in range(fields):
+                length = struct.unpack("<Q", f.read(8))[0]
+                if length > 65535:
+                    return
+                key = f.read(length).decode("utf-8", errors="replace")
+                value_type = struct.unpack("<I", f.read(4))[0]
+                wanted = include(key)
+                if value_type == 9:
+                    element_type, size = struct.unpack("<IQ", f.read(12))
+                    if wanted:
+                        yield key, size
+                    _skip_gguf_fields(f, element_type, size)
+                elif wanted and value_type == 8:
+                    size = struct.unpack("<Q", f.read(8))[0]
+                    if size > 65535:
+                        f.seek(size, os.SEEK_CUR)
+                    else:
+                        yield key, f.read(size).decode("utf-8", errors="replace")
+                elif wanted:
+                    yield key, _read_value(f, value_type)
+                else:
+                    _skip_gguf_fields(f, value_type, 1)
+    except (OSError, ValueError, OverflowError, RecursionError, struct.error):
+        return
+
+
+def _skip_gguf_fields(f, value_type, count):
+    if value_type == 8:
+        for _ in range(count):
+            length = struct.unpack("<Q", f.read(8))[0]
+            f.seek(length, os.SEEK_CUR)
+    elif value_type == 9:
+        for _ in range(count):
+            element_type, size = struct.unpack("<IQ", f.read(12))
+            _skip_gguf_fields(f, element_type, size)
+    elif value_type in _VTYPE_SIZES:
+        f.seek(count * _VTYPE_SIZES[value_type], os.SEEK_CUR)
+    else:
+        raise ValueError(f"未知 GGUF 字段类型 {value_type}")
 
 
 def _quant_from_name(name: str) -> str:

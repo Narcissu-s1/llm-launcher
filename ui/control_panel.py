@@ -169,6 +169,12 @@ class ControlPanel(QWidget):
         adv_layout = QVBoxLayout(adv_widget)
         adv_layout.setContentsMargins(0, 0, 0, 0)
         adv_layout.setSpacing(4)
+        attention = QGroupBox("注意力优化")
+        attention_form = QFormLayout(attention)
+        self._flash_attn = QComboBox()
+        self._flash_attn.addItems(["auto", "on", "off"])
+        attention_form.addRow("Flash Attention (-fa)", self._flash_attn)
+        adv_layout.addWidget(attention)
         self._kv_params = KVCacheParams()
         self._inf_params = InferenceParams()
         self._samp_params = SamplingParams()
@@ -176,8 +182,11 @@ class ControlPanel(QWidget):
         self._mm_params = MultimodalParams()
         self._sec_params = SecurityParams()
         self._spec_params = SpeculativeParams()
-        for w in [self._kv_params, self._inf_params, self._samp_params,
-                  self._rea_params, self._mm_params, self._sec_params, self._spec_params]:
+        self._parameter_groups = (
+            self._kv_params, self._inf_params, self._samp_params, self._rea_params,
+            self._mm_params, self._sec_params, self._spec_params,
+        )
+        for w in self._parameter_groups:
             adv_layout.addWidget(w)
         adv_layout.addStretch()
         scroll.setWidget(adv_widget)
@@ -316,8 +325,9 @@ class ControlPanel(QWidget):
             "models_dir": self._models_dir.text(),
             "tools": self._tools.isChecked(),
         }
-        for w in [self._kv_params, self._inf_params, self._samp_params,
-                  self._rea_params, self._mm_params, self._sec_params, self._spec_params]:
+        if self._flash_attn.currentText() != "auto":
+            params["flash_attn"] = self._flash_attn.currentText()
+        for w in self._parameter_groups:
             params.update(w.collect_params())
         # 重命名 param_groups 的键以匹配 process_manager 期望
         for old, new in _REMAP.items():
@@ -326,6 +336,83 @@ class ControlPanel(QWidget):
         # 过滤 None 值，防止可选参数未设置时进入命令行
         params = {k: v for k, v in params.items() if v is not None}
         return params
+
+    def _set_flash_attention(self, value):
+        if isinstance(value, bool):
+            value = "on" if value else "off"
+        self._flash_attn.setCurrentText(str(value))
+
+    def apply_tuning(self, target: dict) -> dict:
+        """回填调优参数并验证正式启动命令，返回撤销所需的面板状态。"""
+        snapshot = {
+            "context_size": self._ctx.currentText(),
+            "parallel": self._np.currentText(),
+            "load_mode": self._load_mode.currentText(),
+            "gpu_layers": self._ngl.value(),
+            "flash_attn": self._flash_attn.currentText(),
+            "kv": self._kv_params.tuning_snapshot(),
+            "inference": self._inf_params.tuning_snapshot(),
+            "spec": self._spec_params.tuning_snapshot(),
+        }
+        try:
+            self._ctx.setCurrentText(str(target["context_size"]))
+            self._np.setCurrentText(str(target["parallel"]))
+            self._load_mode.setCurrentText(target["load_mode"])
+            ngl = target.get("n_gpu_layers", "auto")
+            self._ngl.setValue(-1 if ngl in (None, "auto") else int(ngl))
+            self._set_flash_attention(target.get("flash_attn", "auto"))
+            group_params = {_REMAP_BACK.get(key, key): value for key, value in target.items()}
+            self._kv_params.restore_exact(group_params)
+            self._inf_params.apply_tuning(target)
+            self._spec_params.restore_exact(group_params)
+            restored = self.collect_params()
+            restored["server_path"] = target["server_path"]
+            if ProcessSupervisor._build_command(restored) != ProcessSupervisor._build_command(target):
+                raise ValueError("启动面板生成的命令与复测命令不一致，已恢复原值。")
+        except (TypeError, ValueError, KeyError, OverflowError) as error:
+            self.undo_tuning(snapshot)
+            if isinstance(error, ValueError):
+                raise
+            raise ValueError("启动面板无法复现调优配置，已恢复原值。") from error
+        return snapshot
+
+    def undo_tuning(self, snapshot: dict):
+        """恢复应用调优之前的控件值及各组启用状态。"""
+        self._ctx.setCurrentText(snapshot["context_size"])
+        self._np.setCurrentText(snapshot["parallel"])
+        self._load_mode.setCurrentText(snapshot["load_mode"])
+        self._ngl.setValue(snapshot["gpu_layers"])
+        self._set_flash_attention(snapshot["flash_attn"])
+        self._kv_params.restore_tuning_snapshot(snapshot["kv"])
+        self._inf_params.restore_tuning_snapshot(snapshot["inference"])
+        self._spec_params.restore_tuning_snapshot(snapshot["spec"])
+
+    @staticmethod
+    def _check_tuning_limits(params):
+        """按重新加载模型时的控件范围核对，防止旧预设的上下文和层数被静默截断。"""
+        from core.model_library import _parse_gguf
+        path = params.get("model_path")
+        if not path or not os.path.isfile(path):
+            return
+        model = _parse_gguf(path)
+        layers = params.get("n_gpu_layers", "auto")
+        size = params.get("context_size", 0)
+        if (model.context_length and (size > model.context_length or size < 512 or size & (size - 1))
+                or model.block_count and (
+                    isinstance(layers, int) and layers > model.block_count
+                    or params.get("n_cpu_moe", 0) > model.block_count)):
+            raise ValueError("调优预设超出该模型的上下文或层数范围，无法精确复现。")
+
+    def save_tuning(self, target: dict):
+        """验证候选能从启动面板复现，再按普通预设流程另存。"""
+        self._check_tuning_limits(target)
+        snapshot = self.apply_tuning(target)
+        try:
+            preset = self.collect_params()
+        finally:
+            self.undo_tuning(snapshot)
+        preset.update(server_path=target["server_path"], _autotune=True)
+        self._prompt_save_preset(preset)
 
     def _restore(self):
         """从配置恢复 UI 控件值"""
@@ -417,6 +504,9 @@ class ControlPanel(QWidget):
             self._preset_combo.addItem(name)
 
     def _save_preset(self):
+        self._prompt_save_preset(self.collect_params())
+
+    def _prompt_save_preset(self, params: dict):
         name, ok = QInputDialog.getText(self, "保存预设", "预设名称:")
         if not ok or not name.strip():
             return
@@ -425,7 +515,7 @@ class ControlPanel(QWidget):
             dlg = ConfirmDialog(f'覆盖预设 "{name}"？', self)
             if not dlg.exec():
                 return
-        self._config.save_preset(name, self.collect_params())
+        self._config.save_preset(name, params)
         self._refresh_presets()
 
     def _save_model_preset(self):
@@ -466,6 +556,28 @@ class ControlPanel(QWidget):
 
     def _restore_from_preset(self, preset: dict):
         """将预设回填到 UI 控件"""
+        tuning = preset.get("_autotune", False)
+        if tuning:
+            try:
+                self._check_tuning_limits(preset)
+                from core.model_resolver import ModelResolver
+                engine = preset.get("server_path", "")
+                if (not os.path.isfile(engine)
+                        or not os.path.samefile(engine, ModelResolver(os.path.dirname(engine)).resolve())):
+                    raise ValueError("复测时使用的引擎已不可用，请选择当前引擎重新调优。")
+            except (ValueError, OSError) as error:
+                QMessageBox.warning(self, "无法复现配置", str(error))
+                return
+            self._router_mode.setChecked(preset.get("router_mode", False))
+            self._models_dir.setText(preset.get("models_dir", ""))
+            self._mmproj_path.setText(preset.get("mmproj_path", ""))
+            self._server_path.setText(os.path.dirname(preset.get("server_path", "")))
+            self._tools.setChecked(preset.get("tools", False))
+            self._ngl.setRange(-1, 9999)
+            self._inf_params.set_model_block_count(0)
+            self._ctx.clear()
+            self._ctx.addItems(CONTEXT_SIZES)
+            self._update_ctx_for_model(preset.get("model_path", ""))
         # 旧预设缺少这些字段时恢复默认，避免残留上一个嵌入模型的设置。
         self._alias.setText(preset.get("alias", ""))
         self._embeddings.setChecked(preset.get("embeddings", False))
@@ -494,11 +606,14 @@ class ControlPanel(QWidget):
                 if self._host.itemData(i) == preset["host"]:
                     self._host.setCurrentIndex(i)
                     break
+        self._set_flash_attention(preset.get("flash_attn", "auto"))
         # 反向重映射，恢复 param_groups 期望的键名
         pg_preset = {_REMAP_BACK.get(k, k): v for k, v in preset.items()}
-        for w in [self._kv_params, self._inf_params, self._samp_params,
-                  self._rea_params, self._mm_params, self._sec_params, self._spec_params]:
-            w.restore_params(pg_preset)
+        for w in self._parameter_groups:
+            if tuning or w is self._kv_params:
+                w.restore_exact(pg_preset)
+            else:
+                w.restore_params(pg_preset)
 
     def _delete_preset(self):
         name = self._preset_combo.currentText()

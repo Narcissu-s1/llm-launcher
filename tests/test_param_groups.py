@@ -1,102 +1,65 @@
-"""高级参数组 UI 测试"""
-
-import os
-import sys
+"""高级参数组 UI 测试。"""
 
 import pytest
-from PySide6.QtWidgets import QApplication
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-
-@pytest.fixture(scope="session")
-def qt_app():
-    """确保 QApplication 实例存在"""
-    return QApplication.instance() or QApplication(sys.argv)
-
-
-def test_采样参数包含存在惩罚和频率惩罚(qt_app):
-    """采样参数组应能收集和回填 presence/frequency penalty"""
-    from ui.widgets.param_groups import SamplingParams
-
-    group = SamplingParams()
-    group.restore_params({
-        "presence_penalty": 0.3,
-        "frequency_penalty": 0.4,
-    })
-
-    params = group.collect_params()
-
-    assert params["presence_penalty"] == 0.3
-    assert params["frequency_penalty"] == 0.4
+from ui.widgets.param_groups import (
+    InferenceParams,
+    KVCacheParams,
+    MultimodalParams,
+    ReasoningParams,
+    SamplingParams,
+    SecurityParams,
+    SpeculativeParams,
+)
 
 
-def test_聊天模板与推理参数可以收集和回填(qt_app):
-    """聊天模板文件、推理模式和格式应随预设保存与恢复。"""
-    from ui.widgets.param_groups import ReasoningParams
-
-    group = ReasoningParams()
-    group.restore_params({
+@pytest.mark.parametrize(("group_class", "preset"), [
+    pytest.param(
+        SamplingParams, {"presence_penalty": 0.3, "frequency_penalty": 0.4}, id="采样惩罚",
+    ),
+    pytest.param(ReasoningParams, {
         "chat_template_file": "D:/templates/chat.jinja",
-        "jinja": False,
-        "reasoning": "on",
-        "reasoning_format": "deepseek",
-    })
-
+        "jinja": False, "reasoning": "on", "reasoning_format": "deepseek",
+    }, id="聊天模板与推理"),
+    pytest.param(ReasoningParams, {"reasoning_format": "none"}, id="明确关闭推理格式"),
+    pytest.param(
+        MultimodalParams, {"mmproj_auto": False, "mmproj_offload": False}, id="多模态开关",
+    ),
+])
+def test_高级参数按预设值回填(qapp, group_class, preset):
+    group = group_class()
+    group.restore_params(preset)
     params = group.collect_params()
-
-    assert params["chat_template_file"] == "D:/templates/chat.jinja"
-    assert params["jinja"] is False
-    assert params["reasoning"] == "on"
-    assert params["reasoning_format"] == "deepseek"
+    assert {key: params[key] for key in preset} == preset
 
 
-def test_多模态自动加载和卸载参数可以收集和回填(qt_app):
-    """关闭自动 mmproj 和 GPU 卸载时应保留两个否定开关。"""
-    from ui.widgets.param_groups import MultimodalParams
-
-    group = MultimodalParams()
-    group.restore_params({"mmproj_auto": False, "mmproj_offload": False})
-
-    params = group.collect_params()
-
-    assert params["mmproj_auto"] is False
-    assert params["mmproj_offload"] is False
-
-
-@pytest.mark.parametrize("cache_type", ["f32", "f16", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"])
-@pytest.mark.parametrize("cache_ram", [-1, 0, 8192])
-def test_KV类型与缓存特殊值回填(qt_app, cache_type, cache_ram):
-    from ui.widgets.param_groups import KVCacheParams
-
+@pytest.mark.parametrize("cache_type", [
+    "f32", "f16", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1",
+])
+def test_K和V缓存类型均可回填(qapp, cache_type):
     group = KVCacheParams()
-    group.restore_params({"ctk": cache_type, "ctv": cache_type, "cache_ram": cache_ram, "kvu": False})
+    group.restore_params({"ctk": cache_type, "ctv": cache_type})
     params = group.collect_params()
     assert params["ctk"] == params["ctv"] == cache_type
+
+
+@pytest.mark.parametrize("cache_ram", [-1, 0, 8192])
+def test_缓存容量特殊值与关闭统一KV可回填(qapp, cache_ram):
+    group = KVCacheParams()
+    group.restore_params({"cache_ram": cache_ram, "kvu": False})
+    params = group.collect_params()
     assert params["cache_ram"] == cache_ram
     assert params["kvu"] is False
 
 
 @pytest.mark.parametrize("spec_type", ["draft-dflash", "draft-dspark", "draft-dflash2", "draft-lilicorr"])
-def test_新增投机类型回填(qt_app, spec_type):
-    from ui.widgets.param_groups import SpeculativeParams
-
+def test_新增投机类型回填(qapp, spec_type):
     group = SpeculativeParams()
     group.restore_params({"spec_type": spec_type})
     assert group.collect_params()["spec_type"] == spec_type
 
 
-def test_推理格式none保留为明确取值(qt_app):
-    from ui.widgets.param_groups import ReasoningParams
-
-    group = ReasoningParams()
-    group.restore_params({"reasoning_format": "none"})
-    assert group.collect_params()["reasoning_format"] == "none"
-
-
-def test_滑动窗口和全部前缀可回填(qt_app):
-    from ui.widgets.param_groups import InferenceParams
-
+def test_滑动窗口和全部前缀可回填(qapp):
     group = InferenceParams()
     group.setChecked(True)
     assert group.collect_params()["context_shift"] is False
@@ -107,9 +70,7 @@ def test_滑动窗口和全部前缀可回填(qt_app):
     assert params["poll"] == 0
 
 
-def test_读写超时默认值与旧预设回填(qt_app):
-    from ui.widgets.param_groups import SecurityParams
-
+def test_读写超时默认值与旧预设回填(qapp):
     group = SecurityParams()
     group.setChecked(True)
     assert group.collect_params()["timeout"] == 3600

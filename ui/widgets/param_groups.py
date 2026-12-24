@@ -3,6 +3,7 @@ from PySide6.QtWidgets import (
     QComboBox, QCheckBox, QLineEdit, QWidget, QVBoxLayout, QPushButton,
     QLayout, QFileDialog, QHBoxLayout
 )
+from PySide6.QtCore import Qt
 
 from ui.parameter_options import CACHE_TYPES, SERVER_DEFAULTS
 
@@ -24,6 +25,7 @@ class _CollapsibleGroup(QGroupBox):
 
     def _init_done(self):
         """子类 __init__ 末尾调用，初始化禁用状态"""
+        self._defaults = self._collect()
         self._on_toggle(False)
 
     def _on_toggle(self, checked: bool):
@@ -47,8 +49,17 @@ class _CollapsibleGroup(QGroupBox):
         if d:
             self.setChecked(True)
 
+    def restore_exact(self, params: dict):
+        """恢复完整预设中的本组参数与启用状态。"""
+        selected = {key: params[key] for key in self._defaults if key in params}
+        if selected:
+            self.restore_params({**self._defaults, **selected})
+        self.setChecked(bool(selected))
+
 
 class KVCacheParams(_CollapsibleGroup):
+    _OPTIONAL_CHECKS = ("kvu", "no_kv_offload", "cache_prompt")
+
     def __init__(self):
         super().__init__("KV Cache 与显存")
         form = QFormLayout(self)
@@ -57,19 +68,23 @@ class KVCacheParams(_CollapsibleGroup):
         self._ctk.setCurrentText(SERVER_DEFAULTS["cache_type_k"])
         self._ctv.setCurrentText(SERVER_DEFAULTS["cache_type_v"])
         self._kvu = QCheckBox("统一 KV 池"); self._kvu.setChecked(True)
-        self._kvu.setToolTip("启用统一 KV 池后，新版引擎在池满时默认暂停最新请求，稍后重新计算。")
+        self._kvu.setToolTip("半选时沿用引擎默认；启用统一 KV 池后，新版引擎在池满时默认暂停最新请求，稍后重新计算。")
         self._preempt = QComboBox()
         self._preempt.addItem("跟随引擎", None)
         self._preempt.addItem("开启", True)
         self._preempt.addItem("关闭", False)
         self._preempt.setToolTip("统一 KV 池满时暂停最新请求，稍后重算。跟随引擎时不传参。")
         self._no_kv_offload = QCheckBox("KV 不放 GPU")
-        self._fa = QComboBox(); self._fa.addItems(["auto", "on", "off"])
         self._cache_prompt = QCheckBox("Prompt Cache"); self._cache_prompt.setChecked(True)
+        for box in (self._kvu, self._no_kv_offload, self._cache_prompt):
+            box.setTristate(True)
+        self._no_kv_offload.setToolTip("半选时沿用引擎默认；未选表示将 KV 放在 GPU，选中表示放在 CPU。")
+        self._cache_prompt.setToolTip("半选时沿用引擎默认。")
         self._cache_idle = QCheckBox("缓存空闲 Slot"); self._cache_idle.setChecked(True)
-        self._cache_ram = QSpinBox(); self._cache_ram.setRange(-1, 999999)
+        self._cache_ram = QSpinBox(); self._cache_ram.setRange(-2, 999999)
+        self._cache_ram.setSpecialValueText("跟随引擎")
         self._cache_ram.setValue(SERVER_DEFAULTS["cache_ram"])
-        self._cache_ram.setToolTip("-1 = 无上限；0 = 禁用；启用本组后按界面值传参，决策模型上游默认 0")
+        self._cache_ram.setToolTip("跟随引擎时不传参；-1 = 无上限；0 = 禁用。")
         self._cache_disk = QLineEdit()
         self._cache_disk.setPlaceholderText("留空禁用，需要 RAM 缓存")
         self._cache_disk.setToolTip("磁盘提示缓存目录（--cache-disk），重启后可复用")
@@ -85,18 +100,17 @@ class KVCacheParams(_CollapsibleGroup):
         form.addRow("", self._kvu)
         form.addRow("统一 KV 抢占", self._preempt)
         form.addRow("", self._no_kv_offload)
-        form.addRow("Flash Attention (-fa)", self._fa)
         form.addRow("", self._cache_prompt)
         form.addRow("", self._cache_idle)
         form.addRow("Cache RAM (MiB)", self._cache_ram)
         form.addRow("磁盘缓存目录", disk_row)
-        self._kvu.toggled.connect(self._update_dependencies)
+        self._kvu.stateChanged.connect(self._update_dependencies)
         self._cache_ram.valueChanged.connect(self._update_dependencies)
         self.toggled.connect(self._update_dependencies)
         self._init_done()
 
     def _update_dependencies(self):
-        self._preempt.setEnabled(self.isChecked() and self._kvu.isChecked())
+        self._preempt.setEnabled(self.isChecked() and self._kvu.checkState() == Qt.CheckState.Checked)
         disk_enabled = self.isChecked() and self._cache_ram.value() != 0
         self._cache_disk.setEnabled(disk_enabled)
         self._browse_disk.setEnabled(disk_enabled)
@@ -109,16 +123,18 @@ class KVCacheParams(_CollapsibleGroup):
     def _collect(self):
         return {
             "cache_disk": self._cache_disk.text().strip() if self._cache_ram.value() else "",
-            "kv_unified_preempt": self._preempt.currentData() if self._kvu.isChecked() else None,
+            "kv_unified_preempt": self._preempt.currentData() if self._kvu.checkState() == Qt.CheckState.Checked else None,
             "ctk": self._ctk.currentText(),
             "ctv": self._ctv.currentText(),
-            "kvu": self._kvu.isChecked(),
-            "no_kv_offload": self._no_kv_offload.isChecked(),
-            "flash_attn": self._fa.currentText(),
-            "cache_prompt": self._cache_prompt.isChecked(),
             "cache_idle_slots": self._cache_idle.isChecked(),
-            "cache_ram": self._cache_ram.value(),
+            "cache_ram": None if self._cache_ram.value() == -2 else self._cache_ram.value(),
+            **{key: self._check_value(getattr(self, f"_{key}")) for key in self._OPTIONAL_CHECKS},
         }
+
+    @staticmethod
+    def _check_value(box):
+        state = box.checkState()
+        return None if state == Qt.CheckState.PartiallyChecked else state == Qt.CheckState.Checked
 
     def restore_params(self, d: dict):
         super().restore_params(d)
@@ -127,19 +143,46 @@ class KVCacheParams(_CollapsibleGroup):
         self._preempt.setCurrentIndex(0 if preempt is None else self._preempt.findData(preempt))
         if "ctk" in d: self._ctk.setCurrentText(d["ctk"])
         if "ctv" in d: self._ctv.setCurrentText(d["ctv"])
-        if "kvu" in d: self._kvu.setChecked(d["kvu"])
-        if "no_kv_offload" in d: self._no_kv_offload.setChecked(d["no_kv_offload"])
-        if "flash_attn" in d:
-            fa = d["flash_attn"]
-            if isinstance(fa, bool):
-                fa = "on" if fa else "off"
-            self._fa.setCurrentText(str(fa))
-        if "cache_prompt" in d: self._cache_prompt.setChecked(d["cache_prompt"])
+        for key in self._OPTIONAL_CHECKS:
+            if key in d:
+                box = getattr(self, f"_{key}")
+                if d[key] is None:
+                    box.setCheckState(Qt.CheckState.PartiallyChecked)
+                else:
+                    box.setChecked(d[key])
         if "cache_idle_slots" in d: self._cache_idle.setChecked(d["cache_idle_slots"])
-        if d.get("cache_ram") is not None: self._cache_ram.setValue(d["cache_ram"])
+        if "cache_ram" in d:
+            self._cache_ram.setValue(-2 if d["cache_ram"] is None else d["cache_ram"])
+
+    def restore_exact(self, params: dict):
+        selected = {key: params[key] for key in self._defaults if key in params and params[key] is not None}
+        if selected:
+            implicit = dict.fromkeys((*self._OPTIONAL_CHECKS, "cache_ram"))
+            self.restore_params({**self._defaults, **implicit, **selected})
+        self.setChecked(bool(selected))
+
+    def tuning_snapshot(self) -> dict:
+        values = dict(self._collect(), cache_disk=self._cache_disk.text(),
+                      kv_unified_preempt=self._preempt.currentData())
+        return {"checked": self.isChecked(), "values": values}
+
+    def restore_tuning_snapshot(self, snapshot: dict):
+        self.restore_params(snapshot["values"])
+        self.setChecked(snapshot["checked"])
 
 
 class InferenceParams(_CollapsibleGroup):
+    TUNING_DEFAULTS = {
+        "threads": -1,
+        "threads_batch": -1,
+        "batch_size": 2048,
+        "ubatch_size": 512,
+        "n_cpu_moe": 0,
+        "moe_cache_mib": None,
+        "moe_cache_cpu_share": None,
+        "poll": 50,
+    }
+
     def __init__(self):
         super().__init__("推理速度")
         form = QFormLayout(self)
@@ -151,6 +194,19 @@ class InferenceParams(_CollapsibleGroup):
         self._n_cpu_moe = QSpinBox(); self._n_cpu_moe.setRange(0, 256); self._n_cpu_moe.setValue(0)
         self._moe_cache_fit = QCheckBox("自动配置 MoE 缓存")
         self._moe_cache_fit.setToolTip("--moe-cache-fit 根据可用内存和 CPU 自动选择未指定的参数，手动设置优先")
+        self._moe_cache_mib = QSpinBox()
+        self._moe_cache_mib.setRange(-1, 2_147_483_647)
+        self._moe_cache_mib.setSpecialValueText("未设置")
+        self._moe_cache_mib.setValue(-1)
+        self._moe_cache_mib.setToolTip("未设置时沿用引擎默认值，0 会作为显式值传入。")
+        self._moe_cache_cpu_share = QDoubleSpinBox()
+        self._moe_cache_cpu_share.setDecimals(6)
+        self._moe_cache_cpu_share.setRange(-0.01, 1.0)
+        self._moe_cache_cpu_share.setSingleStep(0.01)
+        self._moe_cache_cpu_share.setSpecialValueText("未设置")
+        self._moe_cache_cpu_share.setValue(-0.01)
+        self._moe_cache_cpu_share.valueChanged.connect(self._normalize_cpu_share)
+        self._moe_cache_cpu_share.setToolTip("0 到 1，未设置时沿用引擎默认值。")
         self._no_warmup = QCheckBox("跳过预热")
         self._context_shift = QCheckBox("上下文滑动 (--context-shift)"); self._context_shift.setChecked(False)
         self._keep = QSpinBox(); self._keep.setRange(-1, 131072); self._keep.setValue(0)
@@ -163,11 +219,17 @@ class InferenceParams(_CollapsibleGroup):
         form.addRow("HTTP 线程数", self._threads_http)
         form.addRow("CPU MoE 层数", self._n_cpu_moe)
         form.addRow("", self._moe_cache_fit)
+        form.addRow("MoE 缓存 (MiB)", self._moe_cache_mib)
+        form.addRow("MoE 缓存 CPU 比例", self._moe_cache_cpu_share)
         form.addRow("", self._no_warmup)
         form.addRow("", self._context_shift)
         form.addRow("保护前缀 (--keep)", self._keep)
         form.addRow("轮询级别", self._poll)
         self._init_done()
+
+    def _normalize_cpu_share(self, value: float):
+        if self._moe_cache_cpu_share.minimum() < value < 0:
+            self._moe_cache_cpu_share.setValue(0)
 
     def _collect(self):
         return {
@@ -178,6 +240,8 @@ class InferenceParams(_CollapsibleGroup):
             "threads_http": self._threads_http.value() if self._threads_http.value() != -1 else None,
             "n_cpu_moe": self._n_cpu_moe.value() if self._n_cpu_moe.value() != 0 else None,
             "moe_cache_fit": self._moe_cache_fit.isChecked(),
+            "moe_cache_mib": self._moe_cache_mib.value() if self._moe_cache_mib.value() >= 0 else None,
+            "moe_cache_cpu_share": self._moe_cache_cpu_share.value() if self._moe_cache_cpu_share.value() >= 0 else None,
             "no_warmup": self._no_warmup.isChecked(),
             "context_shift": self._context_shift.isChecked(),
             "keep": self._keep.value(),
@@ -186,21 +250,49 @@ class InferenceParams(_CollapsibleGroup):
 
     def restore_params(self, d: dict):
         super().restore_params(d)
-        if "threads" in d and d["threads"]: self._threads.setValue(d["threads"])
-        if "threads_batch" in d and d["threads_batch"]: self._threads_batch.setValue(d["threads_batch"])
-        if "batch_size" in d: self._batch.setValue(d["batch_size"])
-        if "ubatch_size" in d: self._ubatch.setValue(d["ubatch_size"])
-        if "threads_http" in d and d["threads_http"]: self._threads_http.setValue(d["threads_http"])
-        if "n_cpu_moe" in d and d["n_cpu_moe"]: self._n_cpu_moe.setValue(d["n_cpu_moe"])
+        self._restore_tuning_values({"moe_cache_mib": None, "moe_cache_cpu_share": None, **d})
+        if "threads_http" in d: self._threads_http.setValue(-1 if d["threads_http"] is None else d["threads_http"])
         self._moe_cache_fit.setChecked(d.get("moe_cache_fit", False))
         if "no_warmup" in d: self._no_warmup.setChecked(d["no_warmup"])
         if "context_shift" in d: self._context_shift.setChecked(d["context_shift"])
         if "keep" in d: self._keep.setValue(d["keep"])
-        if d.get("poll") is not None: self._poll.setValue(d["poll"])
+
+    def _restore_tuning_values(self, values: dict):
+        boxes = {
+            "threads": self._threads, "threads_batch": self._threads_batch,
+            "batch_size": self._batch, "ubatch_size": self._ubatch,
+            "n_cpu_moe": self._n_cpu_moe, "moe_cache_mib": self._moe_cache_mib,
+            "moe_cache_cpu_share": self._moe_cache_cpu_share,
+            "poll": self._poll,
+        }
+        for key, box in boxes.items():
+            if key in values:
+                default = self.TUNING_DEFAULTS[key]
+                fallback = box.minimum() if default is None else default
+                box.setValue(fallback if values[key] is None else values[key])
+
+    def apply_tuning(self, params: dict):
+        values = {key: params.get(key, default) for key, default in self.TUNING_DEFAULTS.items()}
+        if self.isChecked():
+            self._restore_tuning_values(values)
+        elif values != self.TUNING_DEFAULTS:
+            self.restore_params({**self._defaults, **values})
+
+    def tuning_snapshot(self) -> dict:
+        return {"checked": self.isChecked(), "values": self._collect()}
+
+    def restore_tuning_snapshot(self, snapshot: dict):
+        if snapshot["checked"]:
+            self._restore_tuning_values(snapshot["values"])
+        else:
+            self.restore_params(snapshot["values"])
+        self.setChecked(snapshot["checked"])
 
     def set_model_block_count(self, block_count: int):
         """按模型层数限制 --n-cpu-moe 上限。"""
         if block_count <= 0:
+            self._n_cpu_moe.setRange(0, 256)
+            self._n_cpu_moe.setToolTip("")
             return
         current = self._n_cpu_moe.value()
         self._n_cpu_moe.setRange(0, block_count)
@@ -310,7 +402,7 @@ class ReasoningParams(_CollapsibleGroup):
 
     def restore_params(self, d: dict):
         super().restore_params(d)
-        if "chat_template_file" in d: self._chat_template_file.setText(d["chat_template_file"])
+        if "chat_template_file" in d: self._chat_template_file.setText(d["chat_template_file"] or "")
         if "jinja" in d: self._jinja.setChecked(d["jinja"])
         if "reasoning" in d: self._rea.setCurrentText(d["reasoning"])
         if "reasoning_format" in d and d["reasoning_format"]: self._rea_format.setCurrentText(d["reasoning_format"])
@@ -343,8 +435,8 @@ class MultimodalParams(_CollapsibleGroup):
         super().restore_params(d)
         if "mmproj_auto" in d: self._mmproj_auto.setChecked(d["mmproj_auto"])
         if "mmproj_offload" in d: self._mmproj_offload.setChecked(d["mmproj_offload"])
-        if "image_min_tokens" in d and d["image_min_tokens"]: self._img_min.setValue(d["image_min_tokens"])
-        if "image_max_tokens" in d and d["image_max_tokens"]: self._img_max.setValue(d["image_max_tokens"])
+        if "image_min_tokens" in d: self._img_min.setValue(d["image_min_tokens"] or 0)
+        if "image_max_tokens" in d: self._img_max.setValue(d["image_max_tokens"] or 0)
 
 
 class SecurityParams(_CollapsibleGroup):
@@ -372,7 +464,7 @@ class SecurityParams(_CollapsibleGroup):
 
     def restore_params(self, d: dict):
         super().restore_params(d)
-        if "api_key" in d and d["api_key"]: self._api_key.setText(d["api_key"])
+        if "api_key" in d: self._api_key.setText(d["api_key"] or "")
         if "timeout" in d: self._timeout.setValue(d["timeout"])
         if "metrics" in d: self._metrics.setChecked(d["metrics"])
         if "slots" in d: self._slots.setChecked(d["slots"])
@@ -383,7 +475,8 @@ class SpeculativeParams(_CollapsibleGroup):
         super().__init__("投机解码 (Speculative Decoding)")
         form = QFormLayout(self)
         self._spec_type = QComboBox()
-        self._spec_type.addItems(["none", "draft-simple", "draft-eagle3", "draft-mtp", "draft-dflash", "draft-dspark", "draft-dflash2", "draft-lilicorr", "ngram-simple", "ngram-map-k", "ngram-map-k4v", "ngram-mod", "ngram-cache"])
+        self._spec_type.addItems(["auto", "none", "draft-simple", "draft-eagle3", "draft-mtp", "draft-dflash", "draft-dspark", "draft-dflash2", "draft-lilicorr", "ngram-simple", "ngram-map-k", "ngram-map-k4v", "ngram-mod", "ngram-cache"])
+        self._spec_type.setToolTip("auto 让引擎根据草稿文件选择类型；none 明确关闭投机解码。")
         self._draft_n_max = QSpinBox(); self._draft_n_max.setRange(1, 64); self._draft_n_max.setValue(3)
         self._draft_n_min = QSpinBox(); self._draft_n_min.setRange(0, 64); self._draft_n_min.setValue(0)
         self._draft_p_split = QDoubleSpinBox(); self._draft_p_split.setRange(0.0, 1.0); self._draft_p_split.setSingleStep(0.05); self._draft_p_split.setValue(0.1)
@@ -412,8 +505,9 @@ class SpeculativeParams(_CollapsibleGroup):
             self._draft_model.setText(path)
 
     def _collect(self):
+        spec_type = self._spec_type.currentText()
         return {
-            "spec_type": self._spec_type.currentText(),
+            "spec_type": None if spec_type == "auto" else spec_type,
             "spec_draft_n_max": self._draft_n_max.value(),
             "spec_draft_n_min": self._draft_n_min.value(),
             "spec_draft_p_split": self._draft_p_split.value(),
@@ -423,9 +517,16 @@ class SpeculativeParams(_CollapsibleGroup):
 
     def restore_params(self, d: dict):
         super().restore_params(d)
-        if "spec_type" in d: self._spec_type.setCurrentText(d["spec_type"])
+        if "spec_type" in d: self._spec_type.setCurrentText(d["spec_type"] or "auto")
         if "spec_draft_n_max" in d: self._draft_n_max.setValue(d["spec_draft_n_max"])
         if "spec_draft_n_min" in d: self._draft_n_min.setValue(d["spec_draft_n_min"])
         if "spec_draft_p_split" in d: self._draft_p_split.setValue(d["spec_draft_p_split"])
         if "spec_draft_p_min" in d: self._draft_p_min.setValue(d["spec_draft_p_min"])
         if "spec_draft_model" in d: self._draft_model.setText(d["spec_draft_model"] or "")
+
+    def tuning_snapshot(self) -> dict:
+        return {"checked": self.isChecked(), "values": self._collect()}
+
+    def restore_tuning_snapshot(self, snapshot: dict):
+        self.restore_params(snapshot["values"])
+        self.setChecked(snapshot["checked"])

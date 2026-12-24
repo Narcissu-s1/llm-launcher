@@ -66,7 +66,7 @@ def main():
     if problems:
         print("\n".join(problems))
         return 1
-    run(sys.executable, "-m", "pytest", "-q", "-rs")
+    run(sys.executable, "-m", "pytest", "-q", "-rs", "--durations=5")
     BASELINE.unlink()
     print("检查通过。仍须用户亲自测试并同意，完成归档后才能提交。")
     return 0

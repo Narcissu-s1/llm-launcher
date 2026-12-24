@@ -1,80 +1,39 @@
-# tests/test_updater.py
-"""updater 单元测试
+"""只替换 HTTP 传输，版本判断、错误处理和异步回调均走真实代码。"""
 
-不联网测试：只覆盖纯函数（版本解析）和离线/错误场景。
-"""
+from io import BytesIO
+from urllib.error import URLError
+from unittest.mock import Mock
 
-import os
-import sys
+import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-from core.updater import _parse_version, check_update, check_update_async, UpdateInfo
+from core import updater
 
 
-def test_解析_标准三段():
-    assert _parse_version("1.0.0") == (1, 0, 0)
-    assert _parse_version("v1.2.3") == (1, 2, 3)
+@pytest.mark.parametrize("tag, current, expected", [
+    ("v1.0.1", "1.0.0", True),
+    ("v1.9.9", "1.10.0", False),
+    ("  v2.0  ", "1.9.9", True),
+    ("v2.0.0", "2.0", False),
+    ("1.0.0-rc1", "1.0.0", False),
+])
+def test_发布版本与当前版本比较(monkeypatch, tag, current, expected):
+    data = f'{{"tag_name":"{tag}", "html_url":"https://example.org/release"}}'.encode()
+    monkeypatch.setattr(updater.urllib.request, "urlopen", Mock(return_value=BytesIO(data)))
+    info = updater.check_update(current=current)
+    assert info.error is None
+    assert info.has_update is expected
+    assert info.release_url == "https://example.org/release"
 
 
-def test_解析_两段补零():
-    assert _parse_version("v2.0") == (2, 0, 0)
+def test_离线时异步通知失败且捕获回调异常(monkeypatch, caplog):
+    monkeypatch.setattr(updater.urllib.request, "urlopen", Mock(side_effect=URLError("offline")))
+    callback = Mock(side_effect=RuntimeError("callback failed"))
+    worker = updater.check_update_async(callback, current="1.0.0")
+    worker.join(timeout=2)
 
-
-def test_解析_rc后缀():
-    """'1.0.0-rc1' 数字部分为 1"""
-    assert _parse_version("1.0.0-rc1") == (1, 0, 0)
-
-
-def test_解析_带前缀空白():
-    assert _parse_version("  v1.0.0  ") == (1, 0, 0)
-
-
-def test_比较_旧版小():
-    assert _parse_version("0.1.0") < _parse_version("1.0.0")
-
-
-def test_比较_次版本大():
-    assert _parse_version("1.0.0") < _parse_version("1.0.1")
-
-
-def test_比较_主版本大():
-    assert _parse_version("1.9.9") < _parse_version("2.0.0")
-
-
-def test_比较_相等():
-    assert _parse_version("1.0.0") == _parse_version("v1.0.0")
-
-
-def test_不存在的仓库应返回错误_不崩溃():
-    """离线/404 不应抛异常，应填充 error 字段"""
-    info = check_update(repo="this-org-does-not-exist-xyz/none", current="0.1.0")
-    assert isinstance(info, UpdateInfo)
-    assert info.has_update is False
-    assert info.error is not None  # 错误信息存在
-    assert info.release_url == ""  # 无 url
-
-
-def test_异步版本能返回线程句柄():
-    """check_update_async 返回 Thread 对象"""
-    captured = {}
-
-    def cb(info):
-        captured["info"] = info
-
-    t = check_update_async(cb, repo="this-org-does-not-exist-xyz/none", current="0.1.0")
-    t.join(timeout=10)
-    assert not t.is_alive()
-    assert "info" in captured
-    assert captured["info"].error is not None
-
-
-def test_异步回调异常不杀死线程():
-    """即使回调抛异常，也不应影响其他测试"""
-    def bad_cb(_info):
-        raise RuntimeError("boom")
-
-    t = check_update_async(bad_cb, repo="this-org-does-not-exist-xyz/none", current="0.1.0")
-    t.join(timeout=10)
-    # 线程已结束（未崩溃）
-    assert not t.is_alive()
+    assert not worker.is_alive()
+    callback.assert_called_once()
+    info = callback.call_args.args[0]
+    assert not info.has_update and not info.release_url
+    assert "offline" in info.error
+    assert "callback failed" in caplog.text

@@ -47,14 +47,16 @@ _STEPS = [
         ("预设管理", "左侧面板底部可保存/载入/导出参数预设"),
         ("WUI 工具", "勾选「启动WUI工具」启用全部服务端工具（--tools all），非回环地址默认需要 API 密钥"),
         ("运行时监控", "下方监控面板显示 CPU、内存、GPU 和显存占用"),
-        ("性能测试", "「Bench」Tab 可对模型进行基准测试，支持多模型对比 prompt/生成速度"),
+        ("自动调优", "按模型用途实测推理参数，验证收益后可回填或另存为预设"),
     ]),
 ]
 
-_BENCH_STEPS = [
-    ("1  添加测试模型", "从模型库下拉选择 → 点击「添加到列表」，可添加多个模型对比"),
-    ("2  配置测试参数", "选择输入长度、生成长度、GPU 层数等；ngl 用逗号分隔可测多组（如 0,99）"),
-    ("3  运行并查看结果", "点击「运行」→ 实时输出日志 → md 格式自动解析为汇总表格（t/s prompt / t/s gen）"),
+_TUNE_STEPS = [
+    ("1  选择模型和目标", "左侧选择单个生成模型。自动调优默认比较持续生成速度，也可比较首段正文等待、整次请求耗时或并发总吞吐。"),
+    ("2  选择参数", "「只调一项」逐档对比一个参数，「依次调优」测试已选参数。勾选锁定后，该参数保留当前值。"),
+    ("3  确认限制与测试设置", "每路最低容量和请求路数默认沿用当前面板。可设置最低空闲显存、每路完成或整轮调优时间上限。KV 精度默认保持现值。"),
+    ("4  开始调优", "快速、标准、深入分别为每项尝试最多 1、3、5 个新值。可提前结束探索并复测，也可取消。若选择暂停服务，结束后将按原配置恢复。"),
+    ("5  看复测结果", "查看各项的实测和跳过原因，以及原配置和候选配置的复测指标。应用后可撤销或另存预设。改变 KV 精度或投机解码设置时，请确认质量提示。"),
 ]
 
 _TIPS = [
@@ -211,12 +213,12 @@ class UsageGuidePanel(QWidget):
         for i, (sec_title, steps) in enumerate(_STEPS):
             layout.addWidget(_make_section(sec_title, steps, i))
 
-        # Bench 专用卡片
-        bench_card = _make_section("性能测试 (Bench)", _BENCH_STEPS, len(_STEPS))
-        bench_card.setStyleSheet(
+        # 自动调优
+        tune_card = _make_section("自动调优", _TUNE_STEPS, len(_STEPS))
+        tune_card.setStyleSheet(
             "QFrame { background:#f0fff4; border:1px solid #9ae6b4; border-radius:6px; }"
         )
-        layout.addWidget(bench_card)
+        layout.addWidget(tune_card)
 
         layout.addWidget(_make_tips(_TIPS))
 
