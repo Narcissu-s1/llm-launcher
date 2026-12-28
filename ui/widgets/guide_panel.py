@@ -319,8 +319,7 @@ class GuidePanel(QWidget):
 
         subtitle = QLabel(
             "依据 docs/LLaMA.cpp HTTP Server.md 同步（2026-12-20）。此处默认值为启动器界面值。"
-            "高级参数分组默认折叠，勾选后才会传入命令行；"
-            "未勾选的分组使用 llama.cpp 内置默认值。"
+            "按 Ctrl+K 在左侧搜索参数名或命令行选项。搜索时可预览未启用的分组，勾选后才会传入命令行。"
         )
         subtitle.setStyleSheet("font-size:12px;color:#718096;border:none;padding-bottom:4px;")
         subtitle.setWordWrap(True)

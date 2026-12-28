@@ -31,7 +31,7 @@ def bus():
 
 @pytest.fixture
 def launcher_window(qapp, tmp_path, monkeypatch):
-    """保留主窗口的真实信号和控件，隔离个人配置、外部服务和无关的指南页。"""
+    """保留主窗口的真实信号和控件，隔离个人配置和外部服务。"""
     from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtWidgets import QWidget
     from ui import app
@@ -40,8 +40,8 @@ def launcher_window(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(app, "check_update_async", Mock())
     monkeypatch.setattr(app, "TrayIcon", Mock())
     monkeypatch.setattr(app, "MonitorPanel", lambda supervisor: QWidget())
-    monkeypatch.setattr(app, "GuidePanel", QWidget)
-    monkeypatch.setattr(app, "UsageGuidePanel", QWidget)
+    # 样式由专门的控件测试覆盖，信号测试无需反复为整棵控件树加载主题。
+    monkeypatch.setattr(app.styles, "LIGHT_THEME", "")
     window = app.LlamaLauncherApp()
     yield window
     window._tuning.shutdown()

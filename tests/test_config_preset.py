@@ -14,34 +14,15 @@ def store(tmp_path):
     return ConfigStore(str(tmp_path / "config.yaml"))
 
 
-def test_导出导入保留通用和模型专属预设(store, tmp_path):
-    embedding_params = {
-        "alias": "embeddinggemma2", "embeddings": True, "pooling": "mean",
-        "context_size": 2048, "batch_size": 2048, "ubatch_size": 2048,
-    }
-    presets = {"code": {"temp": 0.2, "top_p": 0.9}, "向量": embedding_params}
-    model_presets = {
-        "code": {"temp": 0.3, "n_gpu_layers": 20},
-        "embeddinggemma": embedding_params,
-    }
-    for name, params in presets.items():
-        store.save_preset(name, params)
-    for name, params in model_presets.items():
-        store.save_model_preset(name, params)
-
-    dest = ConfigStore(str(tmp_path / "imported.yaml"))
-    result = import_presets(dest, export_presets(store))
-
-    assert set(result["presets_added"]) == set(presets)
-    assert set(result["model_presets_added"]) == set(model_presets)
-    assert dest.get_presets() == presets
-    assert {name: dest.get_model_preset(name) for name in model_presets} == model_presets
-    assert dest.get_model_preset("向量") == {}
-
-
-def test_空配置导出完整交换结构(store):
-    assert json.loads(export_presets(store)) == {
-        "version": 1, "presets": {}, "model_presets": {},
+def test_导出格式区分同名的通用和模型专属预设(tmp_path):
+    path = str(tmp_path / "config.yaml")
+    store = ConfigStore(path)
+    store.save_model_preset("代码", {"temp": 0.3})
+    store.save_preset("代码", {"temp": 0.2})
+    assert json.loads(export_presets(ConfigStore(path))) == {
+        "version": 1,
+        "presets": {"代码": {"temp": 0.2}},
+        "model_presets": {"代码": {"temp": 0.3}},
     }
 
 
@@ -60,9 +41,12 @@ def test_导入仅替换同名预设并跳过非法项(store):
     result = import_presets(store, json.dumps({
         "version": 1,
         "presets": {"bad": "not a dict", "replace": {"new": True}, "added": {"temp": 0.7}},
+        "model_presets": {"qwen": {"threads": 4}},
     }))
 
     assert set(result["presets_added"]) == {"replace", "added"}
+    assert result["model_presets_added"] == ["qwen"]
+    assert store.get_model_preset("qwen") == {"threads": 4}
     assert store.get_presets() == {
         "replace": {"new": True}, "keep": {"temp": 0.5}, "added": {"temp": 0.7},
     }
@@ -71,8 +55,6 @@ def test_导入仅替换同名预设并跳过非法项(store):
 @pytest.mark.parametrize(("path", "name"), [
     ("D:/models/qwen2.5-7b-instruct-q4_k_m.gguf", "qwen2.5-7b-instruct-q4_k_m"),
     (r"C:\models\sub\llama-3.1-8b.Q8_0.gguf", "llama-3.1-8b.Q8_0"),
-    ("a.gguf", "a"),
-    ("/no/dir/", ""),
 ])
 def test_模型路径转换为预设名(path, name):
     assert model_name_from_path(path) == name

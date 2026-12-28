@@ -145,22 +145,20 @@ def test_只有验证通过且存在改动才显示应用和另存(panel):
     actions = []
     panel.apply_requested.connect(lambda: actions.append("apply"))
     panel.save_requested.connect(lambda: actions.append("save"))
+    warning = "缓存精度降低，质量尚未验证。"
     for status in ("improved", "viable", "tradeoff"):
-        panel.show_result({"status": status, "changes": {"batch_size": [None, 2048]}})
+        panel.show_result({
+            "status": status, "changes": {"cache_type_k": ["f16", "q8_0"]},
+            "quality_warning": warning if status == "tradeoff" else "",
+        })
         assert panel._apply.isVisibleTo(panel), status
         assert panel._save.isVisibleTo(panel), status
+        if status == "tradeoff":
+            assert panel._quality.isVisibleTo(panel)
+            assert panel._apply.toolTip() == warning
     panel._apply.click()
     panel._save.click()
     assert actions == ["apply", "save"]
-
-
-def test_显示降精度提示(panel):
-    panel.show_result({
-        "status": "tradeoff", "changes": {"cache_type_k": ["f16", "q8_0"]},
-        "quality_warning": "缓存精度降低，质量尚未验证。",
-    })
-    assert panel._quality.isVisibleTo(panel)
-    assert panel._apply.toolTip() == "缓存精度降低，质量尚未验证。"
 
 
 def test_标准窗口和紧凑视图无需横向滚动(qapp):

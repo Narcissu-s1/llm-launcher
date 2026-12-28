@@ -23,19 +23,23 @@ Python 3.14.7，不代表对全部声明版本做过测试。
 
 ## 测试流程
 
-修改过程中只运行相关文件或按 `-k` 选取行为。收尾执行一次完整检查。以下命令任选适合当前阶段的一条。
+修改过程中按文件、`-k` 关键词或下表的分组选取测试。收尾执行一次完整检查即可，已经运行 `check.py finish` 时无需再跑一遍 pytest。
 
 | 场景 | 命令 |
 |---|---|
 | 只看配置和预设 | `uv run --locked python -m pytest -q tests/test_config.py tests/test_config_preset.py` |
+| 快速回归，首个失败即停 | `uv run --locked python -m pytest -q -x -m "not integration"` |
+| 只验证主窗口、外部进程和本机通信 | `uv run --locked python -m pytest -q -rs -m integration` |
 | 重跑上轮失败项 | `uv run --locked python -m pytest --lf --last-failed-no-failures=none -q` |
 | 本地完整测试 | `uv run --locked python -m pytest -q -rs --durations=5` |
 | 已执行过 `check.py begin` 的项目任务 | `uv run --locked python scripts/check.py finish`，其中已经包含完整测试 |
 | 可选的本地 HTML 页面交互 | `node --test tests/requirements_page.test.cjs`，需要相应页面、Playwright 和 Chromium 或 Chrome |
 
-pytest 默认只收集 `tests/`。Qt 共用离屏应用实例，窗口和配置按测试隔离。已安装依赖后无须访问外网，仍会使用回环地址和真实 Windows 子进程验证本地通信和取消。若要同时开两次 pytest，请给其中一次指定独立的 `--basetemp=.pytest_cache/other`，该目录会被重建。
+pytest 默认收集 `tests/` 下两个分组的全部用例。快速组仍会执行离屏控件、线程、配置文件读写和调优调度。需要启动主窗口、实际运行批处理或 Git、创建 Windows 子进程树、访问回环 HTTP 的用例标记为 `integration`。两组都不需要外网或模型权重。
 
-干净检出缺少本地上游快照和 HTML，相关用例会列明跳过原因，固定样例仍执行。浏览器检查独立运行，不计入 pytest 的通过数。
+Qt 共用离屏应用实例，窗口和配置按测试隔离。若要同时开两次 pytest，请给其中一次指定独立的 `--basetemp=.pytest_cache/other`，该目录会被重建。
+
+干净检出缺少本地上游快照和 HTML，相关用例会列明跳过原因，固定样例仍执行。浏览器检查独立运行，两页共用浏览器进程，各自使用隔离的离线页面。确认 Node 输出中 `pass` 为 2、`skipped` 为 0 才表示两页均验证通过。
 
 ## 开发时按需查资料
 

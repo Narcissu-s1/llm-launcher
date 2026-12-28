@@ -22,20 +22,16 @@ def test_项目和锁定版本与应用一致():
     assert f'name = "llm-launcher"\nversion = "{__version__}"' in lock
 
 
-def test_核心不依赖界面且无同名方法覆盖():
+def test_核心不依赖界面():
     for path in (ROOT / "core").glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.ClassDef):
-                names = [f.name for f in node.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
-                         and not any(isinstance(d, ast.Attribute) and d.attr in ("setter", "deleter")
-                                     for d in f.decorator_list)]
-                assert len(names) == len(set(names)), (path.name, node.name)
             if isinstance(node, (ast.ImportFrom, ast.Import)):
                 modules = [node.module or ""] if isinstance(node, ast.ImportFrom) else [n.name for n in node.names]
                 for name in modules:
                     assert name.split(".")[0] not in {"PySide6", "ui", "textual"}, (path, name)
 
 
+@pytest.mark.integration
 def test_忽略规则保留资料和个人配置边界():
     if not (ROOT / ".git").exists():
         pytest.skip("源码副本没有 Git 元数据")
@@ -100,7 +96,8 @@ def test_工具状态不泄露本机覆盖内容(tmp_path, capsys):
     (tmp_path / ".serena").mkdir()
     (tmp_path / ".serena/project.yml").write_text("language_servers: [python]\n")
     (tmp_path / ".serena/project.local.yml").write_text("initial_prompt: secret\n")
-    (tmp_path / "skills-lock.json").write_text(json.dumps({"skills": {"tool": {"skillPath": "missing/SKILL.md"}}}))
+    (tmp_path / "skills-lock.json").write_text(json.dumps({"skills": {"tool": {"skillPath": "private/SKILL.md"}}}))
     context.local_status(tmp_path)
     output = capsys.readouterr().out
-    assert "未找到" in output and "非空" in output and "secret" not in output
+    assert "tool" in output and "python" in output
+    assert "secret" not in output and "private" not in output

@@ -1,16 +1,15 @@
 """ControlPanel 的预设、参数与启动入口测试。"""
 
-import json
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from core.config import DEFAULT_CONFIG, ConfigStore
-from core.config_preset import export_presets, import_presets
 from core.model_library import ModelInfo
 from core.process_manager import ProcessSupervisor
 from ui.control_panel import ControlPanel
 from ui.parameter_options import (
+    CACHE_TYPES,
     CONTEXT_SIZES,
     LOAD_MODES,
     PARALLEL_OPTIONS,
@@ -29,15 +28,96 @@ def control(qapp, config_path):
     return ControlPanel(ConfigStore(config_path), MagicMock())
 
 
-def test_导出预设到用户选择的文件(control, tmp_path):
-    control._config.save_preset("code", {"temp": 0.2})
-    out_path = tmp_path / "export.json"
+def test_参数搜索仅改变显示并保留联动和分组状态(control, qapp):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from ui.styles import LIGHT_THEME
 
-    with patch("ui.control_panel.QFileDialog.getSaveFileName",
-               return_value=(str(out_path), "JSON (*.json)")):
-        control._export_presets()
+    control.setStyleSheet(LIGHT_THEME)
+    control.resize(400, 600)
+    control.show()
+    qapp.processEvents()
+    try:
+        kv = control._kv_params
+        assert kv._cache_disk.isHidden()
+        control._port.setFocus()
+        QTest.keyClick(control._port, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+        assert control._search.hasFocus()
+        original = control.collect_params()
+        control._search.setText("--cache-disk")
+        assert kv._cache_disk.isVisible() and kv._browse_disk.isVisible()
+        assert not kv._cache_disk.isEnabled() and not kv._ctk.isVisible()
+        assert control.collect_params() == original
+        kv.setChecked(True)
+        assert kv._cache_disk.isEnabled()
+        kv._cache_ram.setValue(0)
+        control._search.setText("磁盘缓存")
+        assert not kv._cache_disk.isEnabled() and not kv._browse_disk.isEnabled()
+        control._search.setText("MoE CPU 比例")
+        assert control._inf_params._moe_cache_cpu_share.isVisible()
+        assert not control._inf_params.isChecked()
+        control._search.setText("-t")
+        assert control._inf_params._threads.isVisible()
+        assert not control._inf_params._threads_batch.isVisible()
+        assert not control._samp_params.isVisible()
+        control._search.setText("没有这个选项")
+        assert not any(group.isVisible() for group in control._sections)
+        assert control._btn_start.isVisible() and control._btn_stop.isVisible()
+        QTest.keyClick(control._search, Qt.Key.Key_Escape)
+        assert not control._search.text()
+        assert kv.isChecked() and kv._ctk.isVisible()
+        assert control._inf_params._threads.isHidden()
+        assert control.collect_params()["cache_ram"] == 0
+    finally:
+        control.close()
 
-    assert json.loads(out_path.read_text(encoding="utf-8"))["presets"] == {"code": {"temp": 0.2}}
+
+def test_切换普通预设时仅启用本次包含的分组(control):
+    control._restore_from_preset({
+        "host": "0.0.0.0", "api_key": "old",
+        "chat_template_file": "old.jinja", "spec_draft_model": "old.gguf",
+        "threads": 8, "temp": 0.1,
+    })
+    original = ProcessSupervisor._build_command(control.collect_params())
+    assert original[original.index("--host") + 1] == "0.0.0.0"
+    assert original[original.index("--api-key") + 1] == "old"
+    control._restore_from_preset({"model_path": "new.gguf", "timeout": 240, "flash_attn": False})
+    assert [group for group in control._parameter_groups if group.isChecked()] == [control._sec_params]
+    command = ProcessSupervisor._build_command(control.collect_params())
+    assert command[command.index("--host") + 1] == "127.0.0.1"
+    assert command[command.index("--timeout") + 1] == "240"
+    assert command[command.index("-fa") + 1] == "off"
+    assert {"--api-key", "--chat-template-file", "-md", "--temp", "-t"}.isdisjoint(command)
+
+
+def test_命令预览保留Windows路径和路由语义并隐藏密钥(control):
+    import subprocess
+    from PySide6.QtWidgets import QPlainTextEdit, QPushButton
+    from ui.widgets.command_preview import CommandPreview
+
+    control._router_mode.setChecked(True)
+    control._models_dir.setText("D:/模型 目录")
+    control._sec_params.setChecked(True)
+    control._sec_params._api_key.setText("secret-value")
+    params = control.collect_params()
+    engine = "D:/llama dir/llama-server.exe"
+    shown = []
+    with (
+        patch("core.model_resolver.ModelResolver.resolve", return_value=engine),
+        patch.object(CommandPreview, "exec", lambda dialog: shown.append(dialog)),
+        patch.object(control, "collect_params", return_value=params),
+    ):
+        control._preview.click()
+    dialog, = shown
+    command = dialog.findChild(QPlainTextEdit).toPlainText()
+    expected = ProcessSupervisor._build_command(dict(params, server_path=engine, api_key="******"))
+    assert command == subprocess.list2cmdline(expected)
+    assert '--models-dir "D:/模型 目录"' in command and "secret-value" not in command
+    with patch("ui.widgets.command_preview.QApplication.clipboard") as clipboard:
+        dialog.findChild(QPushButton, "btnPrimary").click()
+        clipboard.return_value.setText.assert_called_once_with(command)
+    assert params == control.collect_params() and params["api_key"] == "secret-value"
+    control._supervisor.start.assert_not_called()
 
 
 def test_导出预设用户取消时不写文件(control):
@@ -48,27 +128,6 @@ def test_导出预设用户取消时不写文件(control):
         control._export_presets()
 
     export.assert_not_called()
-
-
-def test_导入预设成功(control, tmp_path):
-    src_path = tmp_path / "preset.json"
-    src_path.write_text(json.dumps({
-        "version": 1,
-        "presets": {"chat": {"temp": 0.7}},
-        "model_presets": {"qwen-7b": {"temp": 0.3}},
-    }), encoding="utf-8")
-    with (
-        patch("ui.control_panel.QFileDialog.getOpenFileName",
-              return_value=(str(src_path), "JSON (*.json)")),
-        patch("ui.control_panel.QMessageBox.information") as info,
-        patch("ui.control_panel.QMessageBox.warning") as warn,
-    ):
-        control._import_presets()
-
-    warn.assert_not_called()
-    info.assert_called_once()
-    assert control._config.get_presets() == {"chat": {"temp": 0.7}}
-    assert control._config.get_model_preset("qwen-7b") == {"temp": 0.3}
 
 
 @pytest.mark.parametrize("invalid_file", [False, True], ids=["取消选择", "格式无效"])
@@ -89,14 +148,6 @@ def test_取消导入或文件无效时保留原预设(control, tmp_path, invali
     assert warn.call_count == int(invalid_file)
     info.assert_not_called()
     assert control._config.get_presets() == existing
-
-
-def test_空模型路径不能保存专属预设(control):
-    with patch("ui.control_panel.QMessageBox.warning") as warn:
-        control.save_model_preset_for_path("")
-
-    warn.assert_called_once()
-    assert not control._config.load().get("model_presets")
 
 
 @pytest.mark.parametrize("confirmed", [True, False], ids=["确认覆盖", "取消覆盖"])
@@ -121,46 +172,18 @@ def test_覆盖同名模型预设需要确认(control, confirmed):
         assert saved == existing
 
 
-def test_GPU和CPU_MoE层数不超过模型层数(control):
-    info = ModelInfo(
-        path="D:/models/test.gguf",
-        name="test",
-        file_size=1,
-        context_length=0,
-        block_count=48,
-    )
-
-    with patch("core.model_library._parse_gguf", return_value=info):
-        control._update_ctx_for_model("D:/models/test.gguf")
-
-    gpu = control._ngl
-    cpu_moe = control._inf_params._n_cpu_moe
-    assert (gpu.minimum(), gpu.maximum(), gpu.value()) == (-1, 48, -1)
-    assert (cpu_moe.minimum(), cpu_moe.maximum(), cpu_moe.value()) == (0, 48, 0)
-    assert control.collect_params()["n_gpu_layers"] == "auto"
-
-    control._inf_params.setChecked(True)
-    gpu.setValue(99)
-    cpu_moe.setValue(99)
-    params = control.collect_params()
-    assert params["n_gpu_layers"] == params["n_cpu_moe"] == 48
-
-
-def test_加载模式可收集并随预设回填(control):
-    """load_mode 应保存在预设并回填到基础参数下拉框。"""
-    control._load_mode.setCurrentText("mmap+mlock")
-    assert control.collect_params()["load_mode"] == "mmap+mlock"
-
-    control._restore_from_preset({"load_mode": "dio"})
-    assert control._load_mode.currentText() == "dio"
-
-
 def test_基础选项和高级分组默认值与配置一致(control):
     for combo, values in [
         (control._load_mode, LOAD_MODES), (control._pooling, POOLING_MODES),
         (control._np, PARALLEL_OPTIONS),
+        (control._kv_params._ctk, CACHE_TYPES), (control._kv_params._ctv, CACHE_TYPES),
     ]:
         assert [combo.itemText(i) for i in range(combo.count())] == list(values)
+
+    spec = control._spec_params._spec_type
+    assert {"draft-dflash", "draft-dspark", "draft-dflash2", "draft-lilicorr"} <= {
+        spec.itemText(i) for i in range(spec.count())
+    }
 
     defaults = DEFAULT_CONFIG["server"]
     params = control.collect_params()
@@ -202,7 +225,7 @@ def test_高级预设能够通过面板回填并生成命令(control):
     preset = {
         "cache_type_k": "f8_e4m3", "cache_type_v": "iq4_nl", "kv_unified": True,
         "cache_ram": 0, "reasoning_format": "none", "spec_type": "draft-lilicorr",
-        "timeout": 1200, "context_shift": True, "keep": -1,
+        "timeout": 1200, "context_shift": True, "keep": -1, "load_mode": "dio",
     }
     control._restore_from_preset(preset)
     params = control.collect_params()
@@ -211,7 +234,7 @@ def test_高级预设能够通过面板回填并生成命令(control):
     cmd = ProcessSupervisor._build_command(params)
     for flag, value in [("-ctk", "f8_e4m3"), ("-ctv", "iq4_nl"), ("--cache-ram", "0"),
                         ("--reasoning-format", "none"), ("--spec-type", "draft-lilicorr"),
-                        ("--timeout", "1200"), ("--keep", "-1")]:
+                        ("--timeout", "1200"), ("--keep", "-1"), ("--load-mode", "dio")]:
         assert cmd[cmd.index(flag) + 1] == value
     assert "--kv-unified" in cmd
     assert "--context-shift" in cmd
@@ -278,39 +301,43 @@ def test_旧聊天预设清除残留嵌入设置(control, config_path):
     assert config.get("server.pooling") == "auto"
 
 
-@pytest.mark.parametrize("model_preset", [False, True], ids=["通用", "模型专属"])
-def test_嵌入预设保存导出导入后可以回填(control, tmp_path, model_preset):
-    """通用和模型专属预设都应经过真实保存路径保留嵌入字段。"""
-    model_path = "D:/models/embeddinggemma.gguf"
-    expected = {"alias": "embeddinggemma2", "embeddings": True, "pooling": "mean"}
-    control._restore_from_preset({"model_path": model_path, **expected})
-    if model_preset:
-        with (
-            patch("ui.control_panel.QMessageBox.information") as info,
-            patch("ui.confirm_dialog.ConfirmDialog.exec") as confirm,
-        ):
-            control.save_model_preset_for_path(model_path)
-        info.assert_called_once()
-        confirm.assert_not_called()
-    else:
-        with patch("ui.control_panel.QInputDialog.getText", return_value=("向量", True)):
-            control._save_preset()
+def test_通用和模型专属预设通过文件交换并按各自入口恢复(control, tmp_path):
+    model = tmp_path / "embeddinggemma.gguf"
+    model.touch()
+    path = str(model)
+    exported = str(tmp_path / "预设.json")
+    control._restore_from_preset({
+        "model_path": path, "alias": "通用", "embeddings": True, "pooling": "mean",
+    })
+    with patch("ui.control_panel.QInputDialog.getText", return_value=("向量", True)):
+        control._btn_preset_save.click()
+    control._alias.setText("专属")
+    with patch("ui.control_panel.QMessageBox.information"):
+        control.save_model_preset_for_path(path)
+    with patch("ui.control_panel.QFileDialog.getSaveFileName", return_value=(exported, "")):
+        control._btn_preset_export.click()
 
     config = ConfigStore(str(tmp_path / "imported.yaml"))
-    import_presets(config, export_presets(control._config))
-    preset = (config.get_model_preset("embeddinggemma") if model_preset
-              else config.get_presets()["向量"])
-    for key, value in expected.items():
-        assert preset[key] == value
-    if model_preset:
-        assert "model_path" not in preset
-    else:
-        assert preset["model_path"] == model_path
     restored = ControlPanel(config, MagicMock())
-    restored._restore_from_preset(preset)
+    with (
+        patch("ui.control_panel.QFileDialog.getOpenFileName", return_value=(exported, "")),
+        patch("ui.control_panel.QMessageBox.information"),
+        patch("ui.control_panel.QMessageBox.warning") as warn,
+    ):
+        restored._btn_preset_import.click()
+    warn.assert_not_called()
+    assert restored._preset_combo.currentText() == "向量"
+    restored._btn_preset_load.click()
     params = restored.collect_params()
-    for key, value in expected.items():
-        assert params[key] == value
+    assert params["model_path"] == path and params["alias"] == "通用"
+    assert params["embeddings"] and params["pooling"] == "mean"
+
+    assert "model_path" not in config.get_model_preset(model.stem)
+    restored._restore_from_preset({"model_path": "other.gguf"})
+    restored.on_switch_model(path)
+    params = restored.collect_params()
+    assert params["model_path"] == path and params["alias"] == "专属"
+    assert params["embeddings"] and params["pooling"] == "mean"
 
 
 def test_恢复已有模型路径时更新参数上限(qapp, config_path):
@@ -347,8 +374,16 @@ def test_浏览选择模型后更新参数上限(control):
          patch("core.model_library._parse_gguf", return_value=info):
         control._browse_model()
 
-    assert control._ngl.maximum() == 72
-    assert control._inf_params._n_cpu_moe.maximum() == 72
+    gpu = control._ngl
+    cpu_moe = control._inf_params._n_cpu_moe
+    assert (gpu.minimum(), gpu.maximum()) == (-1, 72)
+    assert (cpu_moe.minimum(), cpu_moe.maximum()) == (0, 72)
+    assert control.collect_params()["n_gpu_layers"] == "auto"
+    control._inf_params.setChecked(True)
+    gpu.setValue(99)
+    cpu_moe.setValue(99)
+    params = control.collect_params()
+    assert params["n_gpu_layers"] == params["n_cpu_moe"] == 72
 
 
 @pytest.mark.parametrize("enabled", [True, False])

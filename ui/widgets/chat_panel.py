@@ -7,15 +7,14 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QLineEdit, QTextEdit, QLabel, QFileDialog, QMessageBox
 )
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, QTimer, Signal, Slot
+from PySide6.QtGui import QTextCursor
 from core.config import ConfigStore
 from core.model_library import find_mmproj
 
 class _ChatWorker(QThread):
     token = Signal(str)
     timings = Signal(dict)
-    done = Signal()
-    error = Signal(str)
 
     def __init__(self, port: int, messages: list, api_key: str = ""):
         super().__init__()
@@ -23,6 +22,7 @@ class _ChatWorker(QThread):
         self._messages = messages
         self._api_key = api_key
         self._stopped = False
+        self.error_message = None
 
     def stop(self):
         self._stopped = True
@@ -69,9 +69,8 @@ class _ChatWorker(QThread):
 
             if stats and not self._stopped:
                 self.timings.emit(stats)
-            self.done.emit()
         except Exception as e:
-            self.error.emit(str(e))
+            self.error_message = str(e)
 
 
 class ChatPanel(QWidget):
@@ -81,6 +80,11 @@ class ChatPanel(QWidget):
         self._messages = []
         self._display_messages = []
         self._assistant_buffer = ""
+        self._pending_tokens = []
+        self._render_timer = QTimer(self, singleShot=True, interval=50)
+        self._render_timer.timeout.connect(self._flush_answer)
+        self._active_worker = None
+        # 停止后仍可能在等待网络响应，保留线程引用直到 finished。
         self._workers = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
@@ -154,6 +158,8 @@ class ChatPanel(QWidget):
         self._model_info.setText("  |  ".join(parts))
 
     def _send(self):
+        if self._active_worker is not None:
+            return
         text = self._input.text().strip()
         if not text and not self._image_path:
             return
@@ -200,59 +206,85 @@ class ChatPanel(QWidget):
             ("助手", ""),
         ])
         self._assistant_buffer = ""
-        self._render_display()
+        self._render_display(to_bottom=True)
         self._stats.setVisible(False)
         port = self._config.get("server.port") or 8080
         api_key = self._config.get("server.api_key") or ""
         worker = _ChatWorker(port, list(self._messages), api_key)
         self._workers.append(worker)
-        self._btn_send.setEnabled(False)
-        self._btn_stop.setEnabled(True)
-
-        def _on_worker_done():
-            self._finish_assistant_message()
-            if worker in self._workers:
-                self._workers.remove(worker)
-            if not self._workers:
-                self._btn_send.setEnabled(True)
-                self._btn_stop.setEnabled(False)
-
-        def _on_worker_error(e):
-            self._display_messages.append(("错误", e))
-            self._render_display()
-            if worker in self._workers:
-                self._workers.remove(worker)
-            if not self._workers:
-                self._btn_send.setEnabled(True)
-                self._btn_stop.setEnabled(False)
-
+        self._set_active_worker(worker)
         worker.token.connect(self._append_token)
         worker.timings.connect(self._on_timings)
-        worker.done.connect(_on_worker_done)
-        worker.error.connect(_on_worker_error)
+        worker.finished.connect(self._worker_finished)
         worker.start()
 
+    def _set_active_worker(self, worker):
+        self._active_worker = worker
+        self._btn_send.setEnabled(worker is None)
+        self._btn_stop.setEnabled(worker is not None)
+
+    @Slot()
+    def _worker_finished(self):
+        worker = self.sender()
+        self._workers.remove(worker)
+        worker.deleteLater()
+        if worker is not self._active_worker:
+            return
+        self._set_active_worker(None)
+        if worker.error_message is None:
+            self._finish_assistant_message()
+        else:
+            self._flush_answer(worker.error_message)
+
+    @Slot(str)
     def _append_token(self, token: str):
-        """追加流式 token，并按 Markdown 重绘当前回答。"""
-        self._assistant_buffer += token
+        """首片立即显示，后续分片按固定时间窗口合并，避免持续输出时刷新被推迟。"""
+        if self.sender() is not self._active_worker:
+            return
+        self._pending_tokens.append(token)
+        if not self._assistant_buffer:
+            self._flush_answer()
+        elif not self._render_timer.isActive():
+            self._render_timer.start()
+
+    def _flush_answer(self, error=None):
+        self._render_timer.stop()
+        if not self._pending_tokens and error is None:
+            return
+        self._assistant_buffer += "".join(self._pending_tokens)
+        self._pending_tokens.clear()
         self._display_messages[-1] = ("助手", self._assistant_buffer)
+        if error is not None:
+            self._display_messages.append(("错误", error))
         self._render_display()
 
     def _finish_assistant_message(self):
         """将原始 Markdown 回答写入历史，不从显示控件反推内容。"""
+        self._flush_answer()
         self._messages.append({"role": "assistant", "content": self._assistant_buffer})
 
-    def _render_display(self):
-        """以基础 Markdown 重新渲染对话记录。"""
+    def _render_display(self, *, to_bottom=False):
+        """仅在用户停留在底部或主动发送新消息时跟随输出。"""
+        scrollbar = self._display.verticalScrollBar()
+        offset = scrollbar.value()
+        follow = to_bottom or offset == scrollbar.maximum()
+        cursor = self._display.textCursor()
+        anchor, position = cursor.anchor(), cursor.position()
         markdown = "\n\n---\n\n".join(
             f"### {role}\n\n{content}"
             for role, content in self._display_messages
         )
         self._display.setMarkdown(markdown)
-        scrollbar = self._display.verticalScrollBar()
-        scrollbar.setValue(scrollbar.maximum())
+        if anchor != position and max(anchor, position) < self._display.document().characterCount():
+            cursor.setPosition(anchor)
+            cursor.setPosition(position, QTextCursor.MoveMode.KeepAnchor)
+            self._display.setTextCursor(cursor)
+        scrollbar.setValue(scrollbar.maximum() if follow else offset)
 
+    @Slot(dict)
     def _on_timings(self, s: dict):
+        if self.sender() is not self._active_worker:
+            return
         ttft = s.get("ttft_ms", 0)
         p_n, p_ms, p_spd = s.get("prompt_n", 0), s.get("prompt_ms", 0), s.get("prompt_per_s", 0)
         g_n, g_ms, g_spd = s.get("gen_n", 0), s.get("gen_ms", 0), s.get("gen_per_s", 0)
@@ -265,16 +297,22 @@ class ChatPanel(QWidget):
         self._stats.setVisible(True)
 
     def _clear(self):
+        self._stop_generation(discard=True)
+        self._render_timer.stop()
+        self._pending_tokens.clear()
         self._messages.clear()
         self._display_messages.clear()
         self._assistant_buffer = ""
         self._display.clear()
+        self._stats.hide()
 
-    def _stop_generation(self):
-        for w in list(self._workers):
-            w.stop()
-        self._btn_stop.setEnabled(False)
-        self._btn_send.setEnabled(True)
+    def _stop_generation(self, *, discard=False):
+        if self._active_worker is None:
+            return
+        self._active_worker.stop()
+        self._set_active_worker(None)
+        if not discard:
+            self._finish_assistant_message()
 
     def _pick_image(self):
         path, _ = QFileDialog.getOpenFileName(

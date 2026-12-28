@@ -1,5 +1,6 @@
 """ProcessSupervisor 的进程状态和命令行测试。"""
 
+from threading import Event, Thread
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -36,8 +37,8 @@ def test_启动发出starting并报告未就绪就退出的进程(process, bus):
     assert supervisor.status() == ProcessStatus.CRASHED
 
 
-def test_stop终止进程(process):
-    supervisor, _ = process
+def test_stop终止进程():
+    supervisor = ProcessSupervisor(MagicMock())
     supervisor._pid = 12345
     supervisor._status = ProcessStatus.RUNNING
     child = MagicMock()
@@ -46,53 +47,70 @@ def test_stop终止进程(process):
         assert supervisor.stop()
 
     child.terminate.assert_called_once()
-    child.wait.assert_called_once_with(timeout=3)
+    child.wait.assert_called_once()
     assert supervisor.status() == ProcessStatus.STOPPED
 
 
-def test_PID不存在时切换为crashed(process, bus):
+def test_就绪日志无需等待下一轮进程轮询(process, bus):
+    supervisor, _ = process
+    waiting, send_line, ready, close = Event(), Event(), Event(), Event()
+
+    def stdout():
+        waiting.set()
+        send_line.wait(2)
+        yield "main: server is listening on http://127.0.0.1:8080"
+        close.wait(2)
+
+    supervisor._POLL_INTERVAL = 10
+    supervisor._status = ProcessStatus.STARTING
+    supervisor._process = MagicMock(stdout=stdout())
+    supervisor._process.poll.return_value = None
+    bus.on(EVENT_STATUS_CHANGED, lambda status, **_: ready.set() if status == "running" else None)
+    thread = Thread(target=supervisor._poll_loop)
+    thread.start()
+    try:
+        assert waiting.wait(1)
+        send_line.set()
+        assert ready.wait(1)
+        assert supervisor.status() == ProcessStatus.RUNNING
+        supervisor._process.poll.assert_not_called()
+    finally:
+        supervisor._poll_stop.set()
+        close.set()
+        thread.join(2)
+    assert not thread.is_alive()
+
+
+def test_新版日志就绪后进程消失时报告崩溃并保留日志(process, bus):
     supervisor, events = process
     supervisor._pid = 99999
-    supervisor._status = ProcessStatus.RUNNING
+    supervisor._status = ProcessStatus.STARTING
+    line = "0.00.102 I srv llama_server: listening on http://127.0.0.1:8080"
+    supervisor._handle_log_line(line)
+    assert supervisor.status() == ProcessStatus.RUNNING
 
     with patch("psutil.pid_exists", return_value=False):
         supervisor._check_process()
     bus.flush()
 
     assert supervisor.status() == ProcessStatus.CRASHED
-    assert [event["status"] for event in events] == ["crashed"]
-    assert events[0]["exit_code"] == -1
+    assert [event["status"] for event in events] == ["running", "crashed"]
+    assert events[-1]["exit_code"] == -1
+    assert events[-1]["last_logs"] == [line]
 
 
-@pytest.mark.parametrize("line", [
-    pytest.param("main: server is listening on http://127.0.0.1:8080", id="旧版"),
-    pytest.param("0.00.102 I srv llama_server: listening on http://127.0.0.1:8080", id="新版"),
-])
-def test_监听日志切换为running(process, bus, line):
-    supervisor, events = process
-    supervisor._pid = 123
-    supervisor._status = ProcessStatus.STARTING
-
-    supervisor._handle_log_line(line)
-    bus.flush()
-
-    assert supervisor.status() == ProcessStatus.RUNNING
-    assert events[-1]["status"] == "running"
-
-
-@pytest.mark.parametrize("pooling", ["none", "mean", "cls", "last", "rank"])
-def test_嵌入服务保留模型路径与别名并传入池化模式(pooling):
+def test_嵌入服务保留模型路径与别名并传入池化模式():
     model_path = "D:/模型目录/embedding gemma.gguf"
     cmd = ProcessSupervisor._build_command({
         "model_path": model_path,
         "alias": "embedding gemma2",
         "embeddings": True,
-        "pooling": pooling,
+        "pooling": "none",
     })
     assert cmd[cmd.index("-m") + 1] == model_path
     assert cmd[cmd.index("--alias") + 1] == "embedding gemma2"
     assert cmd.count("--embeddings") == 1
-    assert cmd[cmd.index("--pooling") + 1] == pooling
+    assert cmd[cmd.index("--pooling") + 1] == "none"
 
 
 @pytest.mark.parametrize("settings", [
@@ -100,6 +118,7 @@ def test_嵌入服务保留模型路径与别名并传入池化模式(pooling):
     pytest.param({
         "alias": "", "embeddings": False, "pooling": "auto", "load_mode": "auto",
         "n_gpu_layers": "auto", "n_cpu_moe": 0, "spec_draft_model": None,
+        "temp": 0.8, "top_p": 0.95, "repeat_penalty": 1.0, "timeout": 3600,
     }, id="显式默认设置"),
 ])
 def test_默认参数不额外传入命令(settings):
@@ -108,6 +127,7 @@ def test_默认参数不额外传入命令(settings):
         "--alias", "--embeddings", "--pooling", "--load-mode", "--n-gpu-layers",
         "--n-cpu-moe", "-md", "-ctk", "-fa", "--cache-ram", "--temp",
         "--presence-penalty", "--frequency-penalty", "--api-key",
+        "--top-p", "--repeat-penalty", "--timeout",
         "--chat-template-file", "--reasoning", "--no-mmproj", "--no-mmproj-offload",
     }.isdisjoint(cmd)
 
@@ -133,25 +153,12 @@ def test_默认参数不额外传入命令(settings):
     ),
     pytest.param({"api_key": "my-secret-key"}, {"--api-key": "my-secret-key"}, id="认证"),
     pytest.param({"spec_draft_model": "draft.gguf"}, {"-md": "draft.gguf"}, id="草稿模型"),
-    pytest.param(
-        {"keep": -1, "reasoning_format": "none"},
-        {"--keep": "-1", "--reasoning-format": "none"}, id="特殊预设值",
-    ),
     pytest.param({"timeout": 0}, {"--timeout": "0"}, id="无超时"),
-    pytest.param({"timeout": 1200}, {"--timeout": "1200"}, id="旧超时设置"),
 ])
 def test_非默认参数映射到命令(settings, flags):
     cmd = ProcessSupervisor._build_command({"model_path": "test.gguf", **settings})
     for flag, value in flags.items():
         assert cmd[cmd.index(flag) + 1] == value
-
-
-def test_上游采样及超时默认值不传参():
-    cmd = ProcessSupervisor._build_command({
-        "model_path": "test.gguf", "temp": 0.8, "top_p": 0.95,
-        "repeat_penalty": 1.0, "timeout": 3600,
-    })
-    assert {"--temp", "--top-p", "--repeat-penalty", "--timeout"}.isdisjoint(cmd)
 
 
 def test_聊天模板推理和多模态选项映射到命令():

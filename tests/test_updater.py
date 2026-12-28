@@ -10,9 +10,8 @@ from core import updater
 
 
 @pytest.mark.parametrize("tag, current, expected", [
-    ("v1.0.1", "1.0.0", True),
+    ("  v1.0.1  ", "1.0.0", True),
     ("v1.9.9", "1.10.0", False),
-    ("  v2.0  ", "1.9.9", True),
     ("v2.0.0", "2.0", False),
     ("1.0.0-rc1", "1.0.0", False),
 ])

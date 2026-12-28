@@ -167,12 +167,6 @@ def test_拒绝覆盖旧预设时不写入新推荐(control):
     assert control._config.get_presets() == {"手动设置": {"batch_size": 1024}}
 
 
-def test_旧预设的布尔值可以独立恢复闪存注意力(control):
-    control._restore_from_preset({"flash_attn": False})
-    assert control.collect_params()["flash_attn"] == "off"
-    assert not control._kv_params.isChecked()
-
-
 def test_调优预设原引擎缺失时不换用其他引擎(control, tmp_path):
     original = control.collect_params()
     with patch("ui.control_panel.QMessageBox.warning") as warning:

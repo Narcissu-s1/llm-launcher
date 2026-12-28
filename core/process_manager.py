@@ -384,11 +384,7 @@ class ProcessSupervisor:
         return cmd
 
     def _poll_loop(self) -> None:
-        """后台轮询线程：读取 stdout + 定期检测进程存活
-
-        使用 Queue + 专用读线程实现跨平台非阻塞 IO。
-        主循环每 POLL_INTERVAL 秒检查一次进程状态。
-        """
+        """日志到达即处理，进程存活检查仍按原间隔执行。"""
         line_queue: Queue = Queue()
 
         def reader():
@@ -400,19 +396,26 @@ class ProcessSupervisor:
                     line_queue.put(line)
             except (ValueError, OSError):
                 pass  # pipe 已关闭
+            finally:
+                line_queue.put(None)  # 读取结束，立即检查退出状态
 
         reader_thread = threading.Thread(target=reader, daemon=True)
         reader_thread.start()
 
+        next_poll = time.monotonic() + self._POLL_INTERVAL
         while not self._poll_stop.is_set():
-            # 从队列中取出所有待处理的行（非阻塞）
-            while True:
+            # 用队列等待替代固定休眠。连续输出时也不能推迟进程检查。
+            remaining = next_poll - time.monotonic()
+            if remaining > 0:
                 try:
-                    line = line_queue.get_nowait()
+                    line = line_queue.get(timeout=remaining)
                 except Empty:
-                    break  # 队列已空
-
-                self._handle_log_line(line)
+                    line = None
+                if self._poll_stop.is_set():
+                    break
+                if line is not None:
+                    self._handle_log_line(line)
+                    continue
 
             # 检测子进程是否已退出
             poll_result = self._process.poll()
@@ -421,6 +424,8 @@ class ProcessSupervisor:
                 while True:
                     try:
                         line = line_queue.get_nowait()
+                        if line is None:
+                            break
                         line = line.rstrip()
                         self._last_logs.append(line)
                         self._event_bus.emit(EVENT_LOG_LINE, line=line)
@@ -440,8 +445,7 @@ class ProcessSupervisor:
             if self._status == ProcessStatus.CRASHED:
                 break
 
-            # 等待 POLL_INTERVAL 秒后继续下一轮
-            self._poll_stop.wait(timeout=self._POLL_INTERVAL)
+            next_poll = time.monotonic() + self._POLL_INTERVAL
 
         reader_thread.join(timeout=1)
 

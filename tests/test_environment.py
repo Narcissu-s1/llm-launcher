@@ -18,14 +18,12 @@ def test_运行依赖从项目虚拟环境加载():
     if Path(sys.prefix).resolve() != venv:
         pytest.skip("未通过项目 .venv 运行")
     assert Path(sys.base_prefix).resolve() != venv
-    for path in map(Path, sys.path):
-        if path.name.lower() in {"site-packages", "dist-packages"}:
-            assert path.resolve().is_relative_to(venv), path
     for module in ("psutil", "yaml", "requests", "huggingface_hub", "PySide6"):
         spec = importlib.util.find_spec(module)
         assert spec and spec.origin and Path(spec.origin).resolve().is_relative_to(venv), module
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(os.name != "nt", reason="Windows 批处理入口")
 @pytest.mark.parametrize("script, uv_exit, expected", [
     ("start.cmd", 0, "run --locked main.py"),

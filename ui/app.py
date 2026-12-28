@@ -4,9 +4,10 @@ import sys
 from pathlib import Path
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QSplitter,
-    QTabWidget, QFrame, QLabel, QSizePolicy
+    QApplication, QTabWidget, QFrame, QLabel, QPushButton, QSizePolicy
 )
-from PySide6.QtCore import Qt, QByteArray, QPropertyAnimation, QEasingCurve, Signal
+from PySide6.QtCore import Qt, QByteArray, Signal
+from PySide6.QtGui import QIcon
 
 from core.config import ConfigStore
 from ui import styles
@@ -38,6 +39,7 @@ class LlamaLauncherApp(QMainWindow):
         self.resize(1200, 800)
 
         _base = os.path.dirname(os.path.abspath(sys.argv[0]))
+        self.setWindowIcon(QIcon(os.path.join(_base, "assets", "icon.png")))
         self._config = ConfigStore(os.path.join(_base, "config.yaml"))
         self._bus = EventBus()
         self._supervisor = ProcessSupervisor(self._bus)
@@ -76,7 +78,7 @@ class LlamaLauncherApp(QMainWindow):
         self._control.setFixedWidth(400)
         root.addWidget(self._control)
 
-        # 右侧：上方 Tab（日志/模型库/下载/聊天） + 下方监控(30%)
+        # 右侧工作区，底部预留运行监控
         right_splitter = QSplitter(Qt.Orientation.Vertical)
 
         self._right_tabs = QTabWidget()
@@ -84,8 +86,6 @@ class LlamaLauncherApp(QMainWindow):
         self._library = ModelLibraryPanel(self._config)
         self._download = DownloadPanel(self._config)
         self._chat = ChatPanel(self._config)
-        self._usage_guide = UsageGuidePanel()
-        self._guide = GuidePanel()
         self._autotune = AutoTunePanel()
         self._right_tabs.addTab(self._log_panel, "日志")
         self._right_tabs.addTab(self._library, "模型库")
@@ -94,66 +94,29 @@ class LlamaLauncherApp(QMainWindow):
         self._right_tabs.addTab(self._autotune, "自动调优")
         self._right_tabs.tabBar().setExpanding(False)
 
-        # 使用指南 + 参数指南 作为右上角 cornerWidget，视觉上在最右侧
-        from PySide6.QtWidgets import QTabBar, QPushButton, QWidget as CornerWidget
-        from PySide6.QtWidgets import QHBoxLayout as CornerHBox
-        _corner = CornerWidget()
-        _cl = CornerHBox(_corner)
-        _cl.setContentsMargins(0, 0, 4, 0)
-        _cl.setSpacing(2)
-        _btn_usage = QPushButton("使用指南")
-        _btn_guide = QPushButton("参数指南")
-        for btn in (_btn_usage, _btn_guide):
-            btn.setCheckable(True)
-            _cl.addWidget(btn)
-        self._right_tabs.setCornerWidget(_corner, Qt.Corner.TopRightCorner)
-
-        # 指南页不作为常规 Tab，而是通过 corner 按钮切换 overlay
-        self._usage_guide.setVisible(False)
-        self._guide.setVisible(False)
-        self._guide_overlay = QFrame()
-        self._guide_overlay.setStyleSheet("QFrame{background:#f7fafc;}")
-        _overlay_layout = QVBoxLayout(self._guide_overlay)
-        _overlay_layout.setContentsMargins(0, 0, 0, 0)
-        _overlay_layout.addWidget(self._usage_guide)
-        _overlay_layout.addWidget(self._guide)
-
-        # 切换逻辑
-        def _show_guide(which: str):
-            is_usage = (which == "usage")
-            self._usage_guide.setVisible(is_usage)
-            self._guide.setVisible(not is_usage)
-            _btn_usage.setChecked(is_usage)
-            _btn_guide.setChecked(not is_usage)
-            # 在日志 Tab 位置显示 overlay
-            idx = self._right_tabs.indexOf(self._log_panel)
-            if self._right_tabs.count() > 5:
-                self._right_tabs.removeTab(self._right_tabs.indexOf(self._guide_overlay))
-            self._right_tabs.insertTab(0, self._guide_overlay, "📋 " + ("使用指南" if is_usage else "参数指南"))
-            self._right_tabs.setCurrentWidget(self._guide_overlay)
-
-        def _toggle_guide(which: str):
-            btn = _btn_usage if which == "usage" else _btn_guide
-            other_btn = _btn_guide if which == "usage" else _btn_usage
-            if btn.isChecked():
-                _show_guide(which)
-            else:
-                other_btn.setChecked(False)
-                if self._right_tabs.indexOf(self._guide_overlay) >= 0:
-                    self._right_tabs.removeTab(self._right_tabs.indexOf(self._guide_overlay))
-                self._right_tabs.setCurrentWidget(self._log_panel)
-
-        _btn_usage.clicked.connect(lambda: _toggle_guide("usage"))
-        _btn_guide.clicked.connect(lambda: _toggle_guide("guide"))
+        # 两份长指南首次打开时再创建，切换后保留各自的阅读位置。
+        corner = QWidget()
+        buttons = QHBoxLayout(corner)
+        buttons.setContentsMargins(0, 0, 10, 0)
+        buttons.setSpacing(6)
+        self._guides = {}
+        self._guide_buttons = {}
+        for title, factory in (("使用指南", UsageGuidePanel), ("参数指南", GuidePanel)):
+            button = QPushButton(title, checkable=True)
+            button.clicked.connect(lambda checked, key=title, make=factory: self._toggle_guide(key, make))
+            buttons.addWidget(button)
+            self._guide_buttons[title] = button
+        self._right_tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
+        self._right_tabs.currentChanged.connect(self._sync_guide_buttons)
 
         self._monitor = MonitorPanel(self._supervisor)
         right_splitter.addWidget(self._right_tabs)
         right_splitter.addWidget(self._monitor)
         right_splitter.setStretchFactor(0, 1)
         right_splitter.setStretchFactor(1, 0)
-        right_splitter.setSizes([900, 100])
-        right_splitter.splitterMoved.connect(lambda: right_splitter.setSizes([700, 300]))
-        right_splitter.setHandleWidth(0)
+        right_splitter.setSizes([660, 120])
+        right_splitter.setChildrenCollapsible(False)
+        right_splitter.setHandleWidth(4)
         right_splitter.setStyleSheet("QSplitter > QSplitter { border: none; } QSplitter::handle { background: transparent; }")
         root.addWidget(right_splitter, stretch=1)
 
@@ -161,8 +124,17 @@ class LlamaLauncherApp(QMainWindow):
         self._status_label = QLabel("已停止")
         self._status_label.setStyleSheet("color:#718096; font-weight:bold;")
         self.statusBar().addWidget(self._status_label)
+        self._running_model = QLabel()
+        self._running_model.setTextFormat(Qt.TextFormat.PlainText)
+        self._running_model.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.statusBar().addWidget(self._running_model, 1)
         self._port_label = QLabel("")
+        self._port_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.statusBar().addPermanentWidget(self._port_label)
+        self._copy_api = QPushButton("复制 API 地址")
+        self._copy_api.hide()
+        self._copy_api.clicked.connect(self._copy_api_address)
+        self.statusBar().addPermanentWidget(self._copy_api)
         self._update_label = QLabel("")
         self._update_label.setStyleSheet("color:#1a9e6e; padding:0 8px;")
         self._update_label.setVisible(False)
@@ -171,6 +143,24 @@ class LlamaLauncherApp(QMainWindow):
         self._update_label.setOpenExternalLinks(True)
         self._update_label.setCursor(Qt.CursorShape.PointingHandCursor)
         self.statusBar().addPermanentWidget(self._update_label)
+
+    def _toggle_guide(self, title, factory):
+        tabs = self._right_tabs
+        if title not in self._guides:
+            self._guides[title] = factory()
+        page = self._guides[title]
+        close = tabs.currentWidget() is page
+        for guide in self._guides.values():
+            index = tabs.indexOf(guide)
+            if index >= 0:
+                tabs.removeTab(index)
+        if not close:
+            tabs.insertTab(0, page, title)
+            tabs.setCurrentWidget(page)
+
+    def _sync_guide_buttons(self):
+        for title, button in self._guide_buttons.items():
+            button.setChecked(self._right_tabs.currentWidget() is self._guides.get(title))
 
     def _connect_signals(self):
         self._bridge.status_changed.connect(self._on_status_changed)
@@ -204,8 +194,21 @@ class LlamaLauncherApp(QMainWindow):
         }
         self._status_label.setText(labels.get(status, ""))
         self._status_label.setStyleSheet(f"color:{color}; font-weight:bold;")
-        port = self._config.get("server.port") or 8080
-        self._port_label.setText(f":{port}" if status == ProcessStatus.RUNNING else "")
+        # 用户可能正在编辑下一次启动的参数。当前服务信息只读已启动的快照。
+        running = self._supervisor.running_params if status == ProcessStatus.RUNNING else None
+        model = address = ""
+        if running:
+            model = "多模型路由" if running.get("router_mode") else os.path.basename(running["model_path"])
+            model += f"    ·    上下文 {running.get('context_size', 4096):,}    ·    并发 {running.get('parallel', 1)}"
+            address = f"http://127.0.0.1:{running.get('port', 8080)}/v1"
+        self._running_model.setText(model)
+        self._running_model.setToolTip(model)
+        self._port_label.setText(address)
+        self._copy_api.setVisible(bool(address))
+
+    def _copy_api_address(self):
+        QApplication.clipboard().setText(self._port_label.text())
+        self.statusBar().showMessage("已复制本机 API 地址", 1600)
 
     def _on_update_info(self, info: UpdateInfo):
         """更新检查回调（运行在后台线程）—— emit Signal 让 Qt 自动排到主线程"""

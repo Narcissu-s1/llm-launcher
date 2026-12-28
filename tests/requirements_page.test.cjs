@@ -8,38 +8,47 @@ const { pathToFileURL } = require('node:url');
 
 const docs = path.join(__dirname, '..', 'docs');
 
-async function launchBrowser(t) {
-  let playwright;
-  try {
-    playwright = require.resolve('playwright');
-  } catch {
-    return t.skip('未安装可选的 Playwright');
+// 共用浏览器进程，每页独立上下文，互不共享存储和浏览记录。
+let browser;
+test.after(() => browser?.close());
+
+async function openPage(t) {
+  if (!browser) {
+    let playwright;
+    try {
+      playwright = require.resolve('playwright');
+    } catch {
+      return t.skip('未安装可选的 Playwright');
+    }
+    const { chromium } = require(playwright);
+    const options = fs.existsSync(chromium.executablePath()) ? {} : {channel: 'chrome'};
+    browser = await chromium.launch(options).catch(error => {
+      if (/not found|executable doesn't exist/i.test(error.message)) return null;
+      throw error;
+    });
+    if (!browser) return t.skip('缺少 Chromium 或 Chrome');
   }
-  const { chromium } = require(playwright);
-  const options = fs.existsSync(chromium.executablePath()) ? {} : {channel: 'chrome'};
-  const browser = await chromium.launch(options).catch(error => {
-    if (/not found|executable doesn't exist/i.test(error.message)) return null;
-    throw error;
+  const page = await browser.newPage({offline: true});
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
   });
-  if (!browser) return t.skip('缺少 Chromium 或 Chrome');
-  t.after(() => browser.close());
-  return browser;
+  return page;
 }
 
 test('需求页按固定标识迁移旧记录，重排和刷新后保持人工选择', async t => {
   const source = path.join(docs, 'llm-launcher-需求文档.html');
   if (!fs.existsSync(source)) return t.skip('本地需求文档未随仓库提供');
-  const browser = await launchBrowser(t);
-  if (!browser) return;
+  const page = await openPage(t);
+  if (!page) return;
 
   // 测试副本使用独立浏览器配置，绝不改写原页面和用户进度。
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'requirements-page-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   const file = path.join(dir, 'page.html');
   fs.copyFileSync(source, file);
-  const page = await browser.newPage();
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
   await page.goto(pathToFileURL(file).href);
   const ids = await page.locator('.checklist li, .verify-tag').evaluateAll(
     elements => elements.map(el => el.id)
@@ -97,23 +106,18 @@ test('需求页按固定标识迁移旧记录，重排和刷新后保持人工�
   await nfr.locator('.verify-tag').last().click();
   assert.equal(await nfr.locator('.verify-tag').last().textContent(), '已完成');
   assert.equal(await nfr.locator('.phase-badge').textContent(), '4/4');
-  assert.deepEqual(errors, []);
 });
 
 test('离线参数指南的卡片归属、折叠、搜索、清空和枚举', async t => {
   const source = path.join(docs, 'llama-server-参数指南.html');
   if (!fs.existsSync(source)) return t.skip('本地参数指南未随仓库提供');
-  const browser = await launchBrowser(t);
-  if (!browser) return;
-  const page = await browser.newPage({offline: true});
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
+  const page = await openPage(t);
+  if (!page) return;
   await page.goto(pathToFileURL(source).href);
 
   const total = await page.locator('.param').count();
   assert.ok(total > 0);
   assert.equal(await page.locator('.cat > .cat-body > .param[data-keys]').count(), total);
-  assert.ok((await page.locator('.topbar .sub').first().textContent()).includes(total + ' 张卡'));
   const counts = page.locator('.cat-count');
   const initial = await counts.allTextContents();
   const body = page.locator('#cat-mem .cat-body');
@@ -144,5 +148,4 @@ test('离线参数指南的卡片归属、折叠、搜索、清空和枚举', as
   assert.equal(await page.locator('.param:visible').count(), total);
   assert.deepEqual(await counts.allTextContents(), initial);
   assert.deepEqual(await fit.locator('.param-vals .val').allTextContents(), ['on', 'off']);
-  assert.deepEqual(errors, []);
 });

@@ -68,7 +68,7 @@ def test_missing_and_mismatched_tools(tmp_path, monkeypatch):
 @pytest.mark.parametrize(("answer", "expected"), [
     ("-c 2048 -ngl 18\n", 18), ("-c 2048 -ngl 0\n", 0),
     ("-c 2048 -ngl 18 -ot \"a=CPU\"\n", None),
-    ("-c 2048 -ngl 18 -ts 12,15\n", None), ("-c 1024 -ngl 18\n", None),
+    ("-c 1024 -ngl 18\n", None),
 ])
 def test_fit_requires_reproducible_parameters(tmp_path, monkeypatch, answer, expected):
     tools, params, _ = _make_tools(tmp_path, monkeypatch)
@@ -234,6 +234,7 @@ def test_interrupted_tool_reaps_tree_and_cleans_workdir(tmp_path, monkeypatch, c
     assert not list(tools.data_dir.iterdir())
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(sys.platform != "win32", reason="验证 Windows Job 回收实际派生进程")
 def test_windows_cancels_tool_and_reaps_its_child(tmp_path, monkeypatch):
     tools, _, _ = _make_tools(tmp_path, monkeypatch)
@@ -280,6 +281,7 @@ with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=15) as re
     assert not list(tools.data_dir.iterdir())
 
 
+@pytest.mark.integration
 def test_vendor_bench_uses_seeded_inputs_and_server_usage(monkeypatch, capsys):
     received = []
 

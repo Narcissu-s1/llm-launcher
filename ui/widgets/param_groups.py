@@ -1,7 +1,7 @@
 from PySide6.QtWidgets import (
     QGroupBox, QFormLayout, QSpinBox, QDoubleSpinBox,
     QComboBox, QCheckBox, QLineEdit, QWidget, QVBoxLayout, QPushButton,
-    QLayout, QFileDialog, QHBoxLayout
+    QFileDialog, QHBoxLayout
 )
 from PySide6.QtCore import Qt
 
@@ -16,26 +16,60 @@ def _safe_float(v, default=0.0):
     except: return default
 
 
+class ParameterForm(QFormLayout):
+    """参数行同时登记显示名称和命令行别名，搜索不读取用户填写的值。"""
+
+    def __init__(self, group):
+        super().__init__(group)
+        self.setContentsMargins(12, 12, 12, 10)
+        self.setVerticalSpacing(6)
+        self.setHorizontalSpacing(12)
+        self._rows = []
+        self._query = ""
+        if group.isCheckable():
+            group.toggled.connect(self._refresh)
+
+    def add_parameter(self, label, field, aliases):
+        if label:
+            self.addRow(label, field)
+            self.itemAt(self.rowCount() - 1, self.ItemRole.LabelRole).widget().setToolTip(aliases)
+        else:
+            self.addRow(field)
+            label = field.text()
+        self._rows.append(f"{label} {aliases}".casefold())
+
+    def filter_rows(self, query):
+        self._query = query.casefold().replace("_", "-").strip()
+        return self._refresh()
+
+    def _refresh(self):
+        group = self.parentWidget()
+        expanded = not group.isCheckable() or group.isChecked()
+        title = group.title().casefold()
+        matches = 0
+        terms = self._query.split()
+        short_flag = self._query.startswith("-") and not self._query.startswith("--")
+        for row, keywords in enumerate(self._rows):
+            if short_flag:
+                # 短参数 -t 不应误命中 -tb、--temp 等。
+                match = self._query in keywords.split()
+            else:
+                match = all(term in title or term in keywords for term in terms)
+            matches += match
+            self.setRowVisible(row, match and (expanded or bool(self._query)))
+        return matches
+
+
 class _CollapsibleGroup(QGroupBox):
     def __init__(self, title: str):
         super().__init__(title)
         self.setCheckable(True)
         self.setChecked(False)
-        self.toggled.connect(self._on_toggle)
 
     def _init_done(self):
-        """子类 __init__ 末尾调用，初始化禁用状态"""
+        """保留默认值，未启用时由 QGroupBox 禁用子控件并收起各行。"""
         self._defaults = self._collect()
-        self._on_toggle(False)
-
-    def _on_toggle(self, checked: bool):
-        # 从布局中获取所有控件（findChildren 不会深入到布局内部）
-        for child in self.children():
-            if isinstance(child, QLayout):
-                for w in child.findChildren(QWidget):
-                    w.setEnabled(checked)
-            elif isinstance(child, QWidget):
-                child.setEnabled(checked)
+        self.layout().filter_rows("")
 
     def collect_params(self) -> dict:
         if not self.isChecked():
@@ -62,7 +96,7 @@ class KVCacheParams(_CollapsibleGroup):
 
     def __init__(self):
         super().__init__("KV Cache 与显存")
-        form = QFormLayout(self)
+        form = ParameterForm(self)
         self._ctk = QComboBox(); self._ctk.addItems(CACHE_TYPES)
         self._ctv = QComboBox(); self._ctv.addItems(CACHE_TYPES)
         self._ctk.setCurrentText(SERVER_DEFAULTS["cache_type_k"])
@@ -95,15 +129,15 @@ class KVCacheParams(_CollapsibleGroup):
         disk_row = QHBoxLayout()
         disk_row.addWidget(self._cache_disk)
         disk_row.addWidget(self._browse_disk)
-        form.addRow("KV-K 量化 (-ctk)", self._ctk)
-        form.addRow("KV-V 量化 (-ctv)", self._ctv)
-        form.addRow("", self._kvu)
-        form.addRow("统一 KV 抢占", self._preempt)
-        form.addRow("", self._no_kv_offload)
-        form.addRow("", self._cache_prompt)
-        form.addRow("", self._cache_idle)
-        form.addRow("Cache RAM (MiB)", self._cache_ram)
-        form.addRow("磁盘缓存目录", disk_row)
+        form.add_parameter("KV-K 量化 (-ctk)", self._ctk, "-ctk --cache-type-k")
+        form.add_parameter("KV-V 量化 (-ctv)", self._ctv, "-ctv --cache-type-v")
+        form.add_parameter("", self._kvu, "-kvu --kv-unified --no-kv-unified")
+        form.add_parameter("统一 KV 抢占", self._preempt, "--kv-unified-preempt --no-kv-unified-preempt")
+        form.add_parameter("", self._no_kv_offload, "--no-kv-offload --kv-offload")
+        form.add_parameter("", self._cache_prompt, "--cache-prompt --no-cache-prompt")
+        form.add_parameter("", self._cache_idle, "--cache-idle-slots --no-cache-idle-slots")
+        form.add_parameter("Cache RAM (MiB)", self._cache_ram, "--cache-ram 内存缓存")
+        form.add_parameter("磁盘缓存目录", disk_row, "-cdisk --cache-disk")
         self._kvu.stateChanged.connect(self._update_dependencies)
         self._cache_ram.valueChanged.connect(self._update_dependencies)
         self.toggled.connect(self._update_dependencies)
@@ -185,7 +219,7 @@ class InferenceParams(_CollapsibleGroup):
 
     def __init__(self):
         super().__init__("推理速度")
-        form = QFormLayout(self)
+        form = ParameterForm(self)
         self._threads = QSpinBox(); self._threads.setRange(-1, 256); self._threads.setValue(-1)
         self._threads_batch = QSpinBox(); self._threads_batch.setRange(-1, 256); self._threads_batch.setValue(-1)
         self._batch = QSpinBox(); self._batch.setRange(1, 65536); self._batch.setValue(2048)
@@ -212,19 +246,19 @@ class InferenceParams(_CollapsibleGroup):
         self._keep = QSpinBox(); self._keep.setRange(-1, 131072); self._keep.setValue(0)
         self._keep.setToolTip("-1 = 保留全部初始提示词；0 = 不保护前缀")
         self._poll = QSpinBox(); self._poll.setRange(0, 100); self._poll.setValue(50)
-        form.addRow("线程数 (-t)", self._threads)
-        form.addRow("Prompt 线程 (-tb)", self._threads_batch)
-        form.addRow("逻辑批大小 (-b)", self._batch)
-        form.addRow("物理批大小 (-ub)", self._ubatch)
-        form.addRow("HTTP 线程数", self._threads_http)
-        form.addRow("CPU MoE 层数", self._n_cpu_moe)
-        form.addRow("", self._moe_cache_fit)
-        form.addRow("MoE 缓存 (MiB)", self._moe_cache_mib)
-        form.addRow("MoE 缓存 CPU 比例", self._moe_cache_cpu_share)
-        form.addRow("", self._no_warmup)
-        form.addRow("", self._context_shift)
-        form.addRow("保护前缀 (--keep)", self._keep)
-        form.addRow("轮询级别", self._poll)
+        form.add_parameter("线程数 (-t)", self._threads, "-t --threads")
+        form.add_parameter("Prompt 线程 (-tb)", self._threads_batch, "-tb --threads-batch")
+        form.add_parameter("逻辑批大小 (-b)", self._batch, "-b --batch-size")
+        form.add_parameter("物理批大小 (-ub)", self._ubatch, "-ub --ubatch-size")
+        form.add_parameter("HTTP 线程数", self._threads_http, "--threads-http")
+        form.add_parameter("CPU MoE 层数", self._n_cpu_moe, "--n-cpu-moe")
+        form.add_parameter("", self._moe_cache_fit, "--moe-cache-fit")
+        form.add_parameter("MoE 缓存 (MiB)", self._moe_cache_mib, "--moe-cache-mib")
+        form.add_parameter("MoE 缓存 CPU 比例", self._moe_cache_cpu_share, "--moe-cache-cpu-share")
+        form.add_parameter("", self._no_warmup, "--no-warmup")
+        form.add_parameter("", self._context_shift, "--context-shift")
+        form.add_parameter("保护前缀 (--keep)", self._keep, "--keep")
+        form.add_parameter("轮询级别", self._poll, "--poll")
         self._init_done()
 
     def _normalize_cpu_share(self, value: float):
@@ -303,7 +337,7 @@ class InferenceParams(_CollapsibleGroup):
 class SamplingParams(_CollapsibleGroup):
     def __init__(self):
         super().__init__("采样参数")
-        form = QFormLayout(self)
+        form = ParameterForm(self)
         self._temp = QDoubleSpinBox(); self._temp.setRange(0.0, 2.0); self._temp.setSingleStep(0.05)
         self._temp.setValue(SERVER_DEFAULTS["temp"])
         self._top_k = QSpinBox(); self._top_k.setRange(0, 1000)
@@ -321,16 +355,16 @@ class SamplingParams(_CollapsibleGroup):
         self._seed = QSpinBox(); self._seed.setRange(-1, 2**31-1); self._seed.setValue(-1)
         self._n_predict = QSpinBox(); self._n_predict.setRange(-1, 100000); self._n_predict.setValue(-1)
         self._ignore_eos = QCheckBox("忽略 EOS")
-        form.addRow("Temperature", self._temp)
-        form.addRow("Top-K", self._top_k)
-        form.addRow("Top-P", self._top_p)
-        form.addRow("Min-P", self._min_p)
-        form.addRow("重复惩罚", self._repeat_penalty)
-        form.addRow("存在惩罚", self._presence_penalty)
-        form.addRow("频率惩罚", self._frequency_penalty)
-        form.addRow("随机种子", self._seed)
-        form.addRow("最大生成长度", self._n_predict)
-        form.addRow("", self._ignore_eos)
+        form.add_parameter("Temperature", self._temp, "--temp 温度")
+        form.add_parameter("Top-K", self._top_k, "--top-k")
+        form.add_parameter("Top-P", self._top_p, "--top-p")
+        form.add_parameter("Min-P", self._min_p, "--min-p")
+        form.add_parameter("重复惩罚", self._repeat_penalty, "--repeat-penalty")
+        form.add_parameter("存在惩罚", self._presence_penalty, "--presence-penalty")
+        form.add_parameter("频率惩罚", self._frequency_penalty, "--frequency-penalty")
+        form.add_parameter("随机种子", self._seed, "-s --seed")
+        form.add_parameter("最大生成长度", self._n_predict, "-n --predict --n-predict")
+        form.add_parameter("", self._ignore_eos, "--ignore-eos")
         self._init_done()
 
     def _collect(self):
@@ -364,7 +398,7 @@ class SamplingParams(_CollapsibleGroup):
 class ReasoningParams(_CollapsibleGroup):
     def __init__(self):
         super().__init__("聊天模板与思考/推理")
-        form = QFormLayout(self)
+        form = ParameterForm(self)
         self._chat_template_file = QLineEdit(); self._chat_template_file.setPlaceholderText("留空使用模型内置模板")
         self._btn_browse_chat_template = QPushButton("浏览")
         self._btn_browse_chat_template.clicked.connect(self._browse_chat_template_file)
@@ -376,11 +410,11 @@ class ReasoningParams(_CollapsibleGroup):
         self._rea = QComboBox(); self._rea.addItems(["auto","on","off"])
         self._rea_format = QComboBox(); self._rea_format.addItems(["auto","none","deepseek","deepseek-legacy"])
         self._rea_budget = QSpinBox(); self._rea_budget.setRange(-1, 100000); self._rea_budget.setValue(-1)
-        form.addRow("聊天模板文件", template_row)
-        form.addRow("", self._jinja)
-        form.addRow("思考模式 (-rea)", self._rea)
-        form.addRow("思考格式", self._rea_format)
-        form.addRow("思考预算", self._rea_budget)
+        form.add_parameter("聊天模板文件", template_row, "--chat-template-file")
+        form.add_parameter("", self._jinja, "--jinja --no-jinja")
+        form.add_parameter("思考模式 (-rea)", self._rea, "-rea --reasoning")
+        form.add_parameter("思考格式", self._rea_format, "--reasoning-format")
+        form.add_parameter("思考预算", self._rea_budget, "--reasoning-budget")
         self._init_done()
 
     def _collect(self):
@@ -412,15 +446,15 @@ class ReasoningParams(_CollapsibleGroup):
 class MultimodalParams(_CollapsibleGroup):
     def __init__(self):
         super().__init__("多模态")
-        form = QFormLayout(self)
+        form = ParameterForm(self)
         self._mmproj_auto = QCheckBox("自动加载可用 mmproj"); self._mmproj_auto.setChecked(True)
         self._mmproj_offload = QCheckBox("视觉编码器放 GPU"); self._mmproj_offload.setChecked(True)
         self._img_min = QSpinBox(); self._img_min.setRange(0, 10000); self._img_min.setValue(0)
         self._img_max = QSpinBox(); self._img_max.setRange(0, 10000); self._img_max.setValue(0)
-        form.addRow("", self._mmproj_auto)
-        form.addRow("", self._mmproj_offload)
-        form.addRow("最小视觉 Token", self._img_min)
-        form.addRow("最大视觉 Token", self._img_max)
+        form.add_parameter("", self._mmproj_auto, "--mmproj-auto --no-mmproj")
+        form.add_parameter("", self._mmproj_offload, "--mmproj-offload --no-mmproj-offload")
+        form.add_parameter("最小视觉 Token", self._img_min, "--image-min-tokens")
+        form.add_parameter("最大视觉 Token", self._img_max, "--image-max-tokens")
         self._init_done()
 
     def _collect(self):
@@ -442,16 +476,16 @@ class MultimodalParams(_CollapsibleGroup):
 class SecurityParams(_CollapsibleGroup):
     def __init__(self):
         super().__init__("安全与访问控制")
-        form = QFormLayout(self)
+        form = ParameterForm(self)
         self._api_key = QLineEdit(); self._api_key.setPlaceholderText("留空不传参")
         self._timeout = QSpinBox(); self._timeout.setRange(0, 86400)
         self._timeout.setValue(SERVER_DEFAULTS["timeout"])
         self._metrics = QCheckBox("Prometheus 监控 (--metrics)")
         self._slots = QCheckBox("Slots 端点 (--slots)"); self._slots.setChecked(True)
-        form.addRow("API Key", self._api_key)
-        form.addRow("超时秒数", self._timeout)
-        form.addRow("", self._metrics)
-        form.addRow("", self._slots)
+        form.add_parameter("API Key", self._api_key, "--api-key 密钥")
+        form.add_parameter("超时秒数", self._timeout, "--timeout")
+        form.add_parameter("", self._metrics, "--metrics")
+        form.add_parameter("", self._slots, "--slots --no-slots")
         self._init_done()
 
     def _collect(self):
@@ -473,7 +507,7 @@ class SecurityParams(_CollapsibleGroup):
 class SpeculativeParams(_CollapsibleGroup):
     def __init__(self):
         super().__init__("投机解码 (Speculative Decoding)")
-        form = QFormLayout(self)
+        form = ParameterForm(self)
         self._spec_type = QComboBox()
         self._spec_type.addItems(["auto", "none", "draft-simple", "draft-eagle3", "draft-mtp", "draft-dflash", "draft-dspark", "draft-dflash2", "draft-lilicorr", "ngram-simple", "ngram-map-k", "ngram-map-k4v", "ngram-mod", "ngram-cache"])
         self._spec_type.setToolTip("auto 让引擎根据草稿文件选择类型；none 明确关闭投机解码。")
@@ -491,12 +525,12 @@ class SpeculativeParams(_CollapsibleGroup):
         self._browse_btn.clicked.connect(self._browse_draft_model)
         draft_model_layout.addWidget(self._draft_model)
         draft_model_layout.addWidget(self._browse_btn)
-        form.addRow("投机类型", self._spec_type)
-        form.addRow("最大草稿数", self._draft_n_max)
-        form.addRow("最小草稿数", self._draft_n_min)
-        form.addRow("分割概率", self._draft_p_split)
-        form.addRow("最小概率", self._draft_p_min)
-        form.addRow("草稿模型 (-md)", draft_model_row)
+        form.add_parameter("投机类型", self._spec_type, "--spec-type")
+        form.add_parameter("最大草稿数", self._draft_n_max, "--spec-draft-n-max")
+        form.add_parameter("最小草稿数", self._draft_n_min, "--spec-draft-n-min")
+        form.add_parameter("分割概率", self._draft_p_split, "--spec-draft-p-split")
+        form.add_parameter("最小概率", self._draft_p_min, "--spec-draft-p-min")
+        form.add_parameter("草稿模型 (-md)", draft_model_row, "-md --model-draft --spec-draft-model")
         self._init_done()
 
     def _browse_draft_model(self):

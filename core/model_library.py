@@ -161,16 +161,14 @@ def _read_metadata(f, kv_count: int) -> dict:
     for _ in range(kv_count):
         key = _read_string(f)
         vtype = struct.unpack("<I", f.read(4))[0]
-        value = _read_value(f, vtype)
         if (key in _INTERESTING
                 or key.endswith(".parameter_count")
                 or key.endswith(".context_length")
                 or key.endswith((".block_count", ".expert_count"))):
-            meta[key] = value
-        if key == "general.architecture" and isinstance(value, str):
-            _INTERESTING.add(f"{value}.parameter_count")
-            _INTERESTING.add(f"{value}.context_length")
-            _INTERESTING.add(f"{value}.block_count")
+            meta[key] = _read_value(f, vtype)
+        else:
+            # 分词器可能有数十万项，模型列表不需要逐个解码。
+            _skip_gguf_fields(f, vtype, 1)
     return meta
 
 

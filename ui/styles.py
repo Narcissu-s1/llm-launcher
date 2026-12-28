@@ -17,13 +17,13 @@ _SPINBOX_DOWN_ARROW_HOVER = (_ASSET_DIR / "spinbox-down-hover.svg").as_posix()
 # ============================================================================
 COLORS = {
     # 主色系
-    "primary": "#3182ce",
-    "primary_hover": "#2c5282",
+    "primary": "#2563eb",
+    "primary_hover": "#1d4ed8",
     "primary_light": "#63b3ed",
-    "primary_bg": "#ebf8ff",
+    "primary_bg": "#eff6ff",
 
     # 背景
-    "bg_main": "#f0f4f8",
+    "bg_main": "#f2f5fa",
     "bg_card": "#ffffff",
     "bg_hover": "#edf2f7",
 
@@ -32,12 +32,12 @@ COLORS = {
     "border_hover": "#90cdf4",
 
     # 文字
-    "text_primary": "#2d3748",
-    "text_secondary": "#718096",
+    "text_primary": "#1c304b",
+    "text_secondary": "#53647a",
     "text_muted": "#a0aec0",
 
     # 状态色
-    "status_running": "#38a169",
+    "status_running": "#098260",
     "status_starting": "#d69e2e",
     "status_stopped": "#718096",
     "status_error": "#e53e3e",
@@ -57,6 +57,18 @@ QWidget {{
 /* === 主窗口背景 === */
 QMainWindow {{
     background: {COLORS["bg_main"]};
+}}
+QStatusBar {{
+    background: white;
+    border-top: 1px solid {COLORS["border"]};
+    padding: 3px 10px;
+}}
+QStatusBar::item {{
+    border: none;
+}}
+QStatusBar QPushButton {{
+    color: {COLORS["primary"]};
+    padding: 2px 8px;
 }}
 
 /* === 按钮层级 === */
@@ -114,15 +126,23 @@ QPushButton:hover {{
 QPushButton:pressed {{
     background: {COLORS["bg_hover"]};
 }}
+QPushButton:checked {{
+    background: {COLORS["primary_bg"]};
+    color: {COLORS["primary_hover"]};
+    border-color: {COLORS["border_hover"]};
+}}
+QPushButton:disabled {{
+    color: {COLORS["text_muted"]};
+}}
 
 /* === GroupBox === */
 QGroupBox {{
     font-size: 12px;
     font-weight: 600;
-    color: {COLORS["text_secondary"]};
+    color: {COLORS["text_primary"]};
     border: 1px solid {COLORS["border"]};
     border-radius: 8px;
-    padding: 10px 12px 8px;
+    padding: 6px 4px 4px;
     margin-top: 8px;
     background: {COLORS["bg_card"]};
 }}
@@ -132,12 +152,16 @@ QGroupBox::title {{
     padding: 0 4px;
 }}
 
-/* === 可折叠组 === */
-_CollapsibleGroup {{
-    background: {COLORS["bg_card"]};
-    border: 1px solid {COLORS["border"]};
-    border-radius: 8px;
-    padding: 8px;
+QGroupBox:checked {{
+    border-color: {COLORS["border_hover"]};
+}}
+QGroupBox::title:checked {{
+    color: {COLORS["primary_hover"]};
+}}
+QLabel#searchHint {{
+    color: {COLORS["text_secondary"]};
+    font-size: 12px;
+    padding: 2px 0;
 }}
 
 /* === 输入控件 === */
@@ -156,6 +180,27 @@ QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabl
     background: {COLORS["bg_main"]};
     border-color: {COLORS["border"]};
     color: {COLORS["text_muted"]};
+}}
+QComboBox {{
+    padding-right: 22px;
+}}
+QComboBox::drop-down {{
+    border: none;
+    width: 24px;
+}}
+QComboBox::down-arrow {{
+    image: url({_SPINBOX_DOWN_ARROW});
+    width: 10px;
+    height: 10px;
+}}
+QWidget#parameterContent QLineEdit, QWidget#parameterContent QComboBox,
+QWidget#parameterContent QSpinBox, QWidget#parameterContent QDoubleSpinBox {{
+    padding-top: 4px;
+    padding-bottom: 4px;
+}}
+QWidget#parameterContent QPushButton {{
+    min-width: 0;
+    padding: 4px 8px;
 }}
 QSpinBox, QDoubleSpinBox {{
     padding-right: 26px;
@@ -213,18 +258,16 @@ QTabWidget::pane {{
 QTabBar::tab {{
     background: {COLORS["bg_main"]};
     color: {COLORS["text_secondary"]};
-    padding: 8px 18px;
-    border: 1px solid {COLORS["border"]};
-    border-bottom: none;
-    border-radius: 6px 6px 0 0;
+    padding: 12px 16px;
+    border: none;
+    border-bottom: 3px solid transparent;
     margin-right: 2px;
 }}
 QTabBar::tab:selected {{
-    background: {COLORS["bg_card"]};
+    background: {COLORS["bg_main"]};
     color: {COLORS["primary"]};
     font-weight: 600;
-    border-color: {COLORS["border"]};
-    border-bottom-color: {COLORS["bg_card"]};
+    border-bottom-color: {COLORS["primary"]};
 }}
 QTabBar::tab:hover:!selected {{
     background: {COLORS["primary_bg"]};
@@ -259,7 +302,7 @@ QFrame[frameShape="4"] {{
 }}
 
 /* === 面板间距 === */
-QWidget#leftPanel {{
+QWidget#leftPanel, QWidget#parameterContent {{
     background: {COLORS["bg_main"]};
 }}
 

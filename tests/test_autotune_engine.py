@@ -14,7 +14,7 @@ from core.autotune.search import DEFAULTS, axis_candidates, changes, paired, per
 
 
 @pytest.fixture
-def run(tmp_path, monkeypatch):
+def task(tmp_path, monkeypatch):
     for name in os.environ:
         if name.upper().startswith("LLAMA_ARG_"):
             monkeypatch.delenv(name)
@@ -69,6 +69,13 @@ def run(tmp_path, monkeypatch):
     return task
 
 
+@pytest.fixture
+def run(task, monkeypatch):
+    # 调度用例只读内存记录。下方的文件测试直接使用 task，保留逐次落盘和脱敏检查。
+    monkeypatch.setattr(engine.RunLog, "save", lambda self: None)
+    return task
+
+
 def test_显存恢复逐卡检查而非只看最小值(run, monkeypatch):
     run.gpus = [dict(uuid="A", free_mib=1024), dict(uuid="B", free_mib=8192)]
     run.identified = {"hardware": engine.hardware(run.gpus)}
@@ -81,27 +88,29 @@ def test_显存恢复逐卡检查而非只看最小值(run, monkeypatch):
     assert readings.call_count == 2
 
 
-def test_独立样本倒序和无敏感内容的记录(run):
-    result = run.run()
+def test_独立样本倒序和无敏感内容的记录(task):
+    result = task.run()
     assert result["status"] == "improved"
     assert result["gain"] == pytest.approx(0.3)
     assert result["changes"] == {"ubatch_size": [512, 256]}
-    assert [p["ubatch_size"] for p in run.models[-4:]] == [512, 256, 256, 512]
+    assert [p["ubatch_size"] for p in task.models[-4:]] == [512, 256, 256, 512]
     assert result["tried"] == 4
-    raw = run.history.path.read_text(encoding="utf8")
+    raw = task.history.path.read_text(encoding="utf8")
     assert all(x not in raw for x in ("private-api-key", "私人材料", "--api-key", "transient"))
     history = json.loads(raw)
     assert history["status"] == "improved"
-    assert len([1 for _, kw in run.calls if kw.get("capacity") == 4096]) == 7
-    assert all(s >= 6000 for s, kw in run.calls if kw.get("text"))
+    resumed = engine.RunLog(task.folder, history["environment"], history["settings"])
+    assert resumed.costs["server"] == history["costs"]["server"]
+    assert resumed.hints["ubatch_size"] > 0
+    assert len([1 for _, kw in task.calls if kw.get("capacity") == 4096]) == 7
+    assert all(s >= 6000 for s, kw in task.calls if kw.get("text"))
     assert [[r["sample"] for r in trial["rows"]] for trial in history["trials"][-4:]] == [
         [100, 101, 102], [100, 101, 102], [200, 201, 202], [200, 201, 202],
     ]
 
 
-@pytest.mark.parametrize("factor", [1, 0.98])
-def test_同配置或微小波动保留原值(run, factor):
-    run.factor = factor
+def test_微小波动保留原值(run):
+    run.factor = 0.98
     assert run.run()["status"] == "keep"
 
 
@@ -139,22 +148,29 @@ def test_提前结束仍要完整复测(run):
     assert len(run.models) == 6
 
 
-def test_工具批量筛选不重复计费且不得用工具分数推荐(run, monkeypatch):
+def _screen_with_tools(run, monkeypatch, parameter, scores, moe_cost=None):
     run.use_tools = True
     helper = MagicMock(info={})
-    helper.moe_cost.return_value = 6
+    helper.moe_cost.return_value = moe_cost
     helper.screen_groups.return_value = [[0, 1, 2]]
-    helper.screen.return_value = {0: 1, 1: 999999, 2: 2}
+    helper.screen.return_value = scores
     monkeypatch.setattr(tools, "Tools", lambda *_: helper)
-    run.parameters = ["threads"]
+    run.parameters = [parameter]
     run.per_axis = run.limit = 3
     measure = run._measure
+
     def measured(*args, **kwargs):
         result = measure(*args, **kwargs)
+        # 用固定的服务成本触发工具筛选，避免依赖测试机器的运行速度。
         run.history.costs["server"] = 40
         return result
+
     run._measure = measured
-    result = run.run()
+    return run.run(), helper
+
+
+def test_工具批量筛选不重复计费且不得用工具分数推荐(run, monkeypatch):
+    result, helper = _screen_with_tools(run, monkeypatch, "threads", {0: 1, 1: 999999, 2: 2}, moe_cost=6)
     helper.moe.assert_not_called()
     helper.screen.assert_called_once()
     assert result["tried"] == 3
@@ -200,21 +216,7 @@ def test_环境覆写影响正式命令时禁止生成推荐(run, monkeypatch):
 
 
 def test_部分结果缺失走服务且不超预算(run, monkeypatch):
-    run.use_tools = True
-    helper = MagicMock(info={})
-    helper.moe_cost.return_value = None
-    helper.screen_groups.return_value = [[0, 1, 2]]
-    helper.screen.return_value = {1: 20, 2: 10}
-    monkeypatch.setattr(tools, "Tools", lambda *_: helper)
-    run.parameters = ["ubatch_size"]
-    run.per_axis = run.limit = 3
-    measured = run._measure
-    def measure(*args, **kwargs):
-        result = measured(*args, **kwargs)
-        run.history.costs["server"] = 40
-        return result
-    run._measure = measure
-    result = run.run()
+    result, helper = _screen_with_tools(run, monkeypatch, "ubatch_size", {1: 20, 2: 10})
     assert result["status"] == "improved"
     helper.screen.assert_called_once()
     assert result["tried"] == 3
@@ -427,11 +429,11 @@ def test_并发辅助测量仅在长输出能摊平成本时调用(run):
     assert trial["pressure_tps"] == 322.0
 
 
-def test_缓存等可选参数的缺省与显式值区分(run):
+def test_缓存等可选参数的缺省与显式值区分():
     from core.autotune.search import modified
     for key in ("kv_unified", "cache_prompt", "no_kv_offload", "cache_ram"):
-        enabled = modified(run.base, {key: True if key != "cache_ram" else 0})
-        assert changes(run.base, enabled) == {key: [None, enabled[key]]}
+        enabled = modified({}, {key: True if key != "cache_ram" else 0})
+        assert changes({}, enabled) == {key: [None, enabled[key]]}
         assert key not in modified(enabled, {key: None})
 
 

@@ -1,10 +1,34 @@
 """核对内置指南与启动器支持的设置，允许调整说明文字和排版。"""
 
-from PySide6.QtWidgets import QLabel
+import pytest
 
 from ui.parameter_options import LOAD_MODES, SERVER_DEFAULTS
-from ui.widgets.guide_panel import _SECTIONS
-from ui.widgets.usage_guide_panel import UsageGuidePanel, _STEPS
+from ui.widgets.guide_panel import GuidePanel, _SECTIONS
+from ui.widgets.usage_guide_panel import UsageGuidePanel
+
+
+@pytest.mark.integration
+def test_指南首次点击才创建且切换后复用原页面(launcher_window):
+    window = launcher_window
+    tabs = window._right_tabs
+    usage = window._guide_buttons["使用指南"]
+    guide = window._guide_buttons["参数指南"]
+    initial_count = tabs.count()
+    assert not window._guides
+    guide.click()
+    page = tabs.currentWidget()
+    assert isinstance(page, GuidePanel)
+    assert guide.isChecked()
+    usage.click()
+    assert isinstance(tabs.currentWidget(), UsageGuidePanel)
+    assert tabs.count() == initial_count + 1
+    assert not guide.isChecked() and usage.isChecked()
+    tabs.setCurrentWidget(window._chat)
+    assert not usage.isChecked()
+    guide.click()
+    assert tabs.currentWidget() is page and tabs.count() == initial_count + 1
+    guide.click()
+    assert tabs.currentWidget() is window._log_panel and tabs.count() == initial_count
 
 
 def test_内置指南保留参数入口和默认值():
@@ -29,11 +53,3 @@ def test_内置指南保留参数入口和默认值():
     assert default == SERVER_DEFAULTS["load_mode"]
     for mode in LOAD_MODES:
         assert mode in modes
-
-
-def test_使用指南显示步骤总数和自动调优入口(qapp):
-    panel = UsageGuidePanel()
-    text = "\n".join(label.text() for label in panel.findChildren(QLabel))
-    assert f"{len(_STEPS)} 个步骤" in text
-    assert "自动调优" in text
-    panel.close()

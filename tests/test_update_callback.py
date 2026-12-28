@@ -2,10 +2,13 @@
 
 from threading import Thread
 
+import pytest
+
 from core.updater import UpdateInfo
 from ui import app
 
 
+@pytest.mark.integration
 def test_后台通知经主线程显示更新链接(launcher_window, qapp):
     label = launcher_window._update_label
     callback = app.check_update_async.call_args.args[0]

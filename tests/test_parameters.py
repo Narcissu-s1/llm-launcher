@@ -91,15 +91,20 @@ def test_来源异常时给出错误(text):
 
 @pytest.mark.parametrize("broken", [
     GUIDE.replace('data-keys="-fit --fit"', 'data-keys="--fit"'),
-    GUIDE.replace('默认: off', '默认: off（人工注解）'),
     GUIDE.replace('class="val"', 'class="custom"'),
     GUIDE.replace('class="param-desc"', 'class="unknown"'),
 ])
-def test_有歧义时不覆盖任何卡片(tmp_path, broken):
-    path = tmp_path / "guide.html"
-    path.write_text(GUIDE + broken, encoding="utf-8")
-    original = path.read_bytes()
+def test_拒绝无法识别的卡片结构(broken):
     with pytest.raises(ValueError):
+        parameters.render(parameters.parse_help(HELP), broken)
+
+
+def test_后续卡片含人工注解时不写入前面的改动(tmp_path):
+    path = tmp_path / "guide.html"
+    annotated = GUIDE.replace("默认: off", "默认: off（人工注解）")
+    path.write_text(GUIDE + annotated, encoding="utf-8")
+    original = path.read_bytes()
+    with pytest.raises(ValueError, match="人工说明"):
         parameters.sync(parameters.parse_help(HELP), path, write=True)
     assert path.read_bytes() == original
 

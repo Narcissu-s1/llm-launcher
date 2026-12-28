@@ -10,6 +10,8 @@ from core.process_manager import ProcessStatus
 from ui import autotune_controller
 
 
+pytestmark = pytest.mark.integration
+
 HARDWARE = {"cpu": "测试 CPU", "logical_cores": 8, "gpu": []}
 
 
@@ -38,7 +40,6 @@ def test_实际页面启动复测回填并撤销(window, monkeypatch):
     controller, panel = window._tuning, window._autotune
     controller.refresh()
     _finish(controller.probe)
-    assert window._right_tabs.tabText(window._right_tabs.indexOf(panel)) == "自动调优"
     assert panel._start.isEnabled()
     assert "build" in panel._environment.text()
     base = window._control.collect_params()

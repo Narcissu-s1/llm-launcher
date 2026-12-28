@@ -1,6 +1,6 @@
 [project]
 name = "llm-launcher"
-version = "1.4.0"
+version = "1.5.0"
 description = "llama.cpp 桌面启动器"
 requires-python = ">=3.10"
 dependencies = [
@@ -21,4 +21,5 @@ python-preference = "only-managed"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["integration: 启动完整主窗口、调用真实外部进程或使用本机回环通信"]
 addopts = "--basetemp=.pytest_cache/tmp"

@@ -2,7 +2,7 @@
 
 import sys
 from threading import get_ident
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -47,3 +47,21 @@ def test_普通回调走派发线程而托盘在界面线程更新(qapp, bus, mo
         assert updates == [(get_ident(), "LLM Launcher — 运行中")]
     finally:
         tray.deleteLater()
+
+
+@pytest.mark.integration
+def test_状态栏显示已启动的模型和本机接口地址(launcher_window):
+    window = launcher_window
+    window._supervisor._pid = 123
+    window._supervisor._running_params = dict(
+        model_path="D:/模型/example.gguf", host="0.0.0.0", port=8222, context_size=8192, parallel=2)
+    window._control._port.setValue(8000)
+    window._bridge.status_changed.emit("running")
+    assert "example.gguf" in window._running_model.text()
+    assert "8,192" in window._running_model.text()
+    with patch("ui.app.QApplication.clipboard") as clipboard:
+        window._copy_api.click()
+        clipboard.return_value.setText.assert_called_once_with("http://127.0.0.1:8222/v1")
+    window._bridge.status_changed.emit("stopped")
+    assert not window._port_label.text() and window._copy_api.isHidden()
+    window._supervisor._pid = None

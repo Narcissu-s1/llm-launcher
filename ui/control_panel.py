@@ -8,11 +8,12 @@ import winreg
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QComboBox, QSpinBox, QGroupBox, QFormLayout,
+    QPushButton, QComboBox, QSpinBox, QGroupBox, QAbstractSpinBox,
     QFileDialog, QScrollArea, QSizePolicy, QCheckBox,
     QMessageBox, QInputDialog, QFrame,
 )
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 
 from core.config import ConfigStore
 from core.process_manager import ProcessSupervisor, PortInUseError, ProcessError
@@ -22,7 +23,7 @@ from ui.parameter_options import (
     ROUTER_EXTRA_SIZES, SERVER_DEFAULTS,
 )
 from ui.widgets.param_groups import (
-    KVCacheParams, InferenceParams, SamplingParams,
+    ParameterForm, KVCacheParams, InferenceParams, SamplingParams,
     ReasoningParams, MultimodalParams, SecurityParams, SpeculativeParams,
 )
 
@@ -59,32 +60,59 @@ class ControlPanel(QWidget):
         )
 
     def _build_ui(self):
+        self.setObjectName("leftPanel")
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)
         root.setSpacing(8)
 
-        # 模型文件
-        root.addWidget(QLabel("模型文件"))
-        row = QHBoxLayout()
-        self._model_path = QLineEdit()
-        self._model_path.setReadOnly(True)
-        self._btn_browse_model = QPushButton("浏览")
-        self._btn_browse_model.clicked.connect(self._browse_model)
-        row.addWidget(self._model_path)
-        row.addWidget(self._btn_browse_model)
-        root.addLayout(row)
+        toolbar = QHBoxLayout()
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("搜索参数或命令行选项    Ctrl+K")
+        self._search.setAccessibleName("搜索启动参数")
+        self._search.setClearButtonEnabled(True)
+        toolbar.addWidget(self._search, 1)
+        QShortcut(QKeySequence("Ctrl+K"), self, self._focus_search)
+        escape = QShortcut(QKeySequence("Esc"), self, self._search.clear)
+        escape.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._preview = QPushButton("命令预览")
+        self._preview.clicked.connect(self._preview_command)
+        toolbar.addWidget(self._preview)
+        root.addLayout(toolbar)
 
-        # mmproj（可选）
-        root.addWidget(QLabel("mmproj（可选）"))
-        row2 = QHBoxLayout()
-        self._mmproj_path = QLineEdit()
-        self._mmproj_path.setReadOnly(True)
-        self._mmproj_path.setPlaceholderText("留空自动检测")
-        self._btn_browse_mmproj = QPushButton("浏览")
-        self._btn_browse_mmproj.clicked.connect(self._browse_mmproj)
-        row2.addWidget(self._mmproj_path)
-        row2.addWidget(self._btn_browse_mmproj)
-        root.addLayout(row2)
+        # 小窗口下模型、基础和高级参数共用滚动区，搜索与启动按钮始终可见。
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        content.setObjectName("parameterContent")
+        sections = QVBoxLayout(content)
+        sections.setContentsMargins(0, 0, 5, 4)
+        sections.setSpacing(8)
+        self._search_hint = QLabel()
+        self._search_hint.setObjectName("searchHint")
+        self._search_hint.hide()
+        sections.addWidget(self._search_hint)
+        paths = QGroupBox("模型与引擎")
+        files = ParameterForm(paths)
+
+        def path_row(label, hint, aliases, browse):
+            edit = QLineEdit(readOnly=True, placeholderText=hint)
+            edit.textChanged.connect(edit.setToolTip)
+            button = QPushButton("浏览")
+            button.clicked.connect(browse)
+            row = QHBoxLayout()
+            row.setSpacing(5)
+            row.addWidget(edit, 1)
+            row.addWidget(button)
+            files.add_parameter(label, row, aliases)
+            return edit, button
+
+        self._model_path, self._btn_browse_model = path_row(
+            "模型文件", "选择 GGUF 模型", "-m --model gguf", self._browse_model)
+        self._mmproj_path, self._btn_browse_mmproj = path_row(
+            "mmproj", "留空自动检测", "--mmproj 视觉投影", self._browse_mmproj)
+        self._server_path, self._btn_browse_server = path_row(
+            "llama.cpp 目录", "留空自动搜索 PATH", "llama-server", self._browse_server)
 
         # 路由模式
         self._router_mode = QCheckBox("路由模式（多模型，--models-dir）")
@@ -93,33 +121,14 @@ class ControlPanel(QWidget):
             "通过 /v1/models 列出模型，请求中指定 model 字段路由到对应模型"
         )
         self._router_mode.stateChanged.connect(self._toggle_router_mode)
-        root.addWidget(self._router_mode)
-
-        row_router = QHBoxLayout()
-        self._models_dir = QLineEdit()
-        self._models_dir.setReadOnly(True)
-        self._models_dir.setPlaceholderText("选择模型文件所在的上一级目录")
-        self._btn_browse_models_dir = QPushButton("浏览")
-        self._btn_browse_models_dir.clicked.connect(self._browse_models_dir)
-        row_router.addWidget(self._models_dir)
-        row_router.addWidget(self._btn_browse_models_dir)
-        root.addLayout(row_router)
-
-        # llama.cpp 目录（自动查找 llama-server.exe）
-        root.addWidget(QLabel("llama.cpp 目录"))
-        row3 = QHBoxLayout()
-        self._server_path = QLineEdit()
-        self._server_path.setReadOnly(True)
-        self._server_path.setPlaceholderText("留空自动搜索 PATH")
-        self._btn_browse_server = QPushButton("浏览")
-        self._btn_browse_server.clicked.connect(self._browse_server)
-        row3.addWidget(self._server_path)
-        row3.addWidget(self._btn_browse_server)
-        root.addLayout(row3)
+        files.add_parameter("", self._router_mode, "--models-dir 模型目录")
+        self._models_dir, self._btn_browse_models_dir = path_row(
+            "模型目录", "选择多模型目录", "--models-dir 路由模式", self._browse_models_dir)
+        sections.addWidget(paths)
 
         # 基础参数
         basic = QGroupBox("基础参数")
-        form = QFormLayout(basic)
+        form = ParameterForm(basic)
         self._port = QSpinBox()
         self._port.setRange(1024, 65535)
         self._ctx = QComboBox()
@@ -150,31 +159,19 @@ class ControlPanel(QWidget):
             "--pooling：auto 由模型决定；mean 对 token 向量取平均；"
             "none 返回逐 token 向量，不能用于 /v1/embeddings"
         )
-        form.addRow("端口", self._port)
-        form.addRow("上下文长度", self._ctx)
-        form.addRow("GPU 层数", self._ngl)
-        form.addRow("加载模式 (-lm)", self._load_mode)
-        form.addRow("并发数", self._np)
-        form.addRow("监听地址", self._host)
-        form.addRow("模型别名", self._alias)
-        form.addRow(self._embeddings)
-        form.addRow("池化方式", self._pooling)
-        root.addWidget(basic)
-
-        # 高级参数（滚动区）
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        adv_widget = QWidget()
-        adv_layout = QVBoxLayout(adv_widget)
-        adv_layout.setContentsMargins(0, 0, 0, 0)
-        adv_layout.setSpacing(4)
-        attention = QGroupBox("注意力优化")
-        attention_form = QFormLayout(attention)
+        form.add_parameter("端口", self._port, "--port")
+        form.add_parameter("上下文长度", self._ctx, "-c --ctx-size context")
+        form.add_parameter("GPU 层数", self._ngl, "-ngl --n-gpu-layers --gpu-layers")
+        form.add_parameter("加载模式 (-lm)", self._load_mode, "-lm --load-mode")
+        form.add_parameter("并发数", self._np, "-np --parallel")
+        form.add_parameter("监听地址", self._host, "--host")
+        form.add_parameter("模型别名", self._alias, "--alias")
+        form.add_parameter("", self._embeddings, "--embedding --embeddings")
+        form.add_parameter("池化方式", self._pooling, "--pooling")
         self._flash_attn = QComboBox()
         self._flash_attn.addItems(["auto", "on", "off"])
-        attention_form.addRow("Flash Attention (-fa)", self._flash_attn)
-        adv_layout.addWidget(attention)
+        form.add_parameter("Flash Attention", self._flash_attn, "-fa --flash-attn 注意力优化")
+        sections.addWidget(basic)
         self._kv_params = KVCacheParams()
         self._inf_params = InferenceParams()
         self._samp_params = SamplingParams()
@@ -186,16 +183,24 @@ class ControlPanel(QWidget):
             self._kv_params, self._inf_params, self._samp_params, self._rea_params,
             self._mm_params, self._sec_params, self._spec_params,
         )
-        for w in self._parameter_groups:
-            adv_layout.addWidget(w)
-        adv_layout.addStretch()
-        scroll.setWidget(adv_widget)
-        root.addWidget(scroll, stretch=1)
+        for group in self._parameter_groups:
+            sections.addWidget(group)
+        sections.addStretch()
+        self._sections = (paths, basic, *self._parameter_groups)
+        self._scroll.setWidget(content)
+        root.addWidget(self._scroll, 1)
+        self._search.textChanged.connect(self._filter_parameters)
+        for field in content.findChildren(QComboBox) + content.findChildren(QAbstractSpinBox):
+            field.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            field.installEventFilter(self)
 
         # 预设管理
         preset_box = QGroupBox("预设")
         pl = QHBoxLayout(preset_box)
         self._preset_combo = QComboBox()
+        self._preset_combo.setPlaceholderText("选择预设")
+        self._preset_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._preset_combo.currentTextChanged.connect(self._preset_combo.setToolTip)
         self._preset_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._btn_preset_save = QPushButton("保存")
         self._btn_preset_load = QPushButton("载入")
@@ -251,6 +256,42 @@ class ControlPanel(QWidget):
         root.addLayout(btn_row)
 
         self._refresh_presets()
+
+    def eventFilter(self, obj, event):
+        # 滚动浏览时，只有主动聚焦的输入框才响应滚轮。
+        if event.type() == QEvent.Type.Wheel and not obj.hasFocus():
+            event.ignore()
+            return True
+        return super().eventFilter(obj, event)
+
+    def _focus_search(self):
+        self._search.setFocus()
+        self._search.selectAll()
+
+    def _filter_parameters(self, text):
+        query = text.strip()
+        count = 0
+        for group in self._sections:
+            matches = group.layout().filter_rows(query)
+            count += matches
+            group.setVisible(bool(matches))
+        tools_match = query.casefold() in ("wui", "工具", "启动wui工具", "--tools", "tools")
+        self._tools.setStyleSheet("color:#1d4ed8; font-weight:600;" if tools_match else "")
+        self._search_hint.setVisible(bool(query))
+        if tools_match:
+            self._search_hint.setText("请在面板底部勾选「启动WUI工具」")
+        elif count:
+            self._search_hint.setText(f"匹配 {count} 项   ·   高级参数需勾选分组后编辑")
+        else:
+            self._search_hint.setText("没有匹配项，按 Esc 清除搜索")
+        self._scroll.verticalScrollBar().setValue(0)
+
+    def _preview_command(self):
+        from ui.widgets.command_preview import CommandPreview
+
+        dialog = CommandPreview(self.collect_params(), self._server_path.text().strip(), self)
+        dialog.exec()
+        dialog.deleteLater()
 
     # ------------------------------------------------------------------
     # 文件浏览
@@ -502,6 +543,8 @@ class ControlPanel(QWidget):
         self._preset_combo.clear()
         for name in self._config.get_presets():
             self._preset_combo.addItem(name)
+        if self._preset_combo.count():
+            self._preset_combo.setCurrentIndex(0)
 
     def _save_preset(self):
         self._prompt_save_preset(self.collect_params())
@@ -601,19 +644,16 @@ class ControlPanel(QWidget):
             idx2 = self._np.findText(str(preset["parallel"]))
             if idx2 >= 0:
                 self._np.setCurrentIndex(idx2)
-        if "host" in preset:
-            for i in range(self._host.count()):
-                if self._host.itemData(i) == preset["host"]:
-                    self._host.setCurrentIndex(i)
-                    break
+        # 密钥会随预设重置，缺少有效监听地址时不能沿用上一次的局域网设置。
+        host_index = self._host.findData(preset.get("host", ""))
+        if host_index < 0:
+            host_index = self._host.findData(SERVER_DEFAULTS["host"])
+        self._host.setCurrentIndex(host_index)
         self._set_flash_attention(preset.get("flash_attn", "auto"))
         # 反向重映射，恢复 param_groups 期望的键名
         pg_preset = {_REMAP_BACK.get(k, k): v for k, v in preset.items()}
         for w in self._parameter_groups:
-            if tuning or w is self._kv_params:
-                w.restore_exact(pg_preset)
-            else:
-                w.restore_params(pg_preset)
+            w.restore_exact(pg_preset)
 
     def _delete_preset(self):
         name = self._preset_combo.currentText()
