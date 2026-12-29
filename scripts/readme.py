@@ -15,6 +15,7 @@ FIELDS = {
     "模型加载模式": "load_mode",
     "并发数": "parallel",
     "监听地址": "host",
+    "激活精度": "act_type",
 }
 
 

@@ -19,7 +19,7 @@ from core.config import ConfigStore
 from core.process_manager import ProcessSupervisor, PortInUseError, ProcessError
 from ui.confirm_dialog import ConfirmDialog
 from ui.parameter_options import (
-    CONTEXT_SIZES, LOAD_MODES, PARALLEL_OPTIONS, POOLING_MODES,
+    ACT_TYPES, CONTEXT_SIZES, LOAD_MODES, PARALLEL_OPTIONS, POOLING_MODES,
     ROUTER_EXTRA_SIZES, SERVER_DEFAULTS,
 )
 from ui.widgets.param_groups import (
@@ -57,6 +57,9 @@ class ControlPanel(QWidget):
         )
         self._pooling.currentTextChanged.connect(
             lambda value: self._config.set("server.pooling", value)
+        )
+        self._act_type.currentTextChanged.connect(
+            lambda value: self._config.set("server.act_type", value)
         )
 
     def _build_ui(self):
@@ -171,6 +174,13 @@ class ControlPanel(QWidget):
         self._flash_attn = QComboBox()
         self._flash_attn.addItems(["auto", "on", "off"])
         form.add_parameter("Flash Attention", self._flash_attn, "-fa --flash-attn 注意力优化")
+        self._act_type = QComboBox()
+        self._act_type.addItems(ACT_TYPES)
+        self._act_type.setToolTip(
+            "auto 不传参，引擎默认使用 f32。旧引擎不支持 --act-type 时请选 auto。\n"
+            "选择 bf16 时，仅模型和设备都支持的部分使用 bf16，其余使用 f32。"
+        )
+        form.add_parameter("激活精度", self._act_type, "--act-type 激活类型 f32 bf16")
         sections.addWidget(basic)
         self._kv_params = KVCacheParams()
         self._inf_params = InferenceParams()
@@ -362,6 +372,7 @@ class ControlPanel(QWidget):
             "alias": self._alias.text().strip(),
             "embeddings": self._embeddings.isChecked(),
             "pooling": self._pooling.currentText(),
+            "act_type": self._act_type.currentText(),
             "router_mode": self._router_mode.isChecked(),
             "models_dir": self._models_dir.text(),
             "tools": self._tools.isChecked(),
@@ -382,6 +393,9 @@ class ControlPanel(QWidget):
         if isinstance(value, bool):
             value = "on" if value else "off"
         self._flash_attn.setCurrentText(str(value))
+
+    def _set_act_type(self, value):
+        self._act_type.setCurrentText(value if value in ACT_TYPES else SERVER_DEFAULTS["act_type"])
 
     def apply_tuning(self, target: dict) -> dict:
         """回填调优参数并验证正式启动命令，返回撤销所需的面板状态。"""
@@ -464,6 +478,7 @@ class ControlPanel(QWidget):
         self._alias.setText(self._config.get("server.alias") or "")
         self._embeddings.setChecked(bool(self._config.get("server.embeddings")))
         self._pooling.setCurrentText(self._config.get("server.pooling") or SERVER_DEFAULTS["pooling"])
+        self._set_act_type(self._config.get("server.act_type"))
 
         # 路由模式
         router = bool(self._config.get("app.router_mode"))
@@ -650,6 +665,7 @@ class ControlPanel(QWidget):
             host_index = self._host.findData(SERVER_DEFAULTS["host"])
         self._host.setCurrentIndex(host_index)
         self._set_flash_attention(preset.get("flash_attn", "auto"))
+        self._set_act_type(preset.get("act_type"))
         # 反向重映射，恢复 param_groups 期望的键名
         pg_preset = {_REMAP_BACK.get(k, k): v for k, v in preset.items()}
         for w in self._parameter_groups:

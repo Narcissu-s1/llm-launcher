@@ -249,6 +249,9 @@ class ProcessSupervisor:
         load_mode = params.get("load_mode", "auto")
         if load_mode not in (None, "", "auto"):
             cmd.extend(["--load-mode", str(load_mode)])
+        act_type = params.get("act_type", "auto")
+        if act_type not in (None, "", "auto"):
+            cmd.extend(["--act-type", act_type])
 
         # Phase 2 - KV Cache 与显存
         if params.get("cache_type_k", "f16") != "f16":

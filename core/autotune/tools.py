@@ -165,7 +165,7 @@ def _common_args(params: dict, *, fit_layers=False) -> list[str]:
             "-ctv", params.get("cache_type_v", "f16"), "-fa", params.get("flash_attn", "auto")]
     for key, flag, default in (
         ("load_mode", "-lm", "auto"), ("n_cpu_moe", "-ncmoe", 0), ("threads", "-t", -1),
-        ("threads_batch", "-tb", -1), ("poll", "--poll", 50),
+        ("threads_batch", "-tb", -1), ("poll", "--poll", 50), ("act_type", "--act-type", "auto"),
     ):
         value = params.get(key, default)
         if value is not None and value != default:
@@ -394,7 +394,8 @@ class Tools:
                 "-ngl", _layers(params), "-ctk", params.get("cache_type_k", "f16"),
                 "-ctv", params.get("cache_type_v", "f16")]
         for key, flag, default in (("load_mode", "-lm", "auto"), ("n_cpu_moe", "-ncmoe", 0),
-                                    ("no_kv_offload", "-nkvo", False), ("poll", "--poll", 50)):
+                                    ("no_kv_offload", "-nkvo", False), ("poll", "--poll", 50),
+                                    ("act_type", "--act-type", "auto")):
             value = params.get(key)
             if value is not None and value != default:
                 args += [flag, str(int(value) if isinstance(value, bool) else value)]
@@ -448,7 +449,8 @@ class Tools:
             fixed = (params["model_path"], _layers(params), params.get("context_size", 4096),
                      params.get("load_mode", "auto"), params.get("n_cpu_moe", 0), params.get("no_kv_offload", False),
                      params.get("cache_type_k", "f16"), params.get("cache_type_v", "f16"),
-                     params.get("poll", 50), params.get("no_warmup", False), threads == -1)
+                     params.get("act_type", "auto"), params.get("poll", 50), params.get("no_warmup", False),
+                     threads == -1)
             groups.setdefault(fixed, []).append((index, values))
         eligible = []
         for indexed in groups.values():

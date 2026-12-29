@@ -26,6 +26,7 @@ DEFAULT_CONFIG = {
         "alias": "",             # API 模型别名（空=使用模型默认名称）
         "embeddings": False,     # 仅支持嵌入服务
         "pooling": "auto",       # 池化方式（auto=由模型决定）
+        "act_type": "auto",      # 激活精度（auto 不传 --act-type）
         "context_size": 32768,   # 上下文大小 (-c)
         "n_gpu_layers": "auto",  # GPU 层数 (--n-gpu-layers)，auto=由 llama-server 决定
         "load_mode": "auto",   # 模型加载模式（--load-mode），auto=由 llama-server 决定

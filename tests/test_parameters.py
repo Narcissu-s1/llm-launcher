@@ -39,12 +39,14 @@ def test_按别名检索可回溯来源和中文卡片():
 def test_区分枚举与占位符并保留模型默认条件():
     text = HELP.replace("<!-- HELP_END -->", """| `--mode MODE` | load<br/>- a: a<br/>- b: b |
 | `--cache TYPE` | allowed values: f16, q8_0<br/>(default: f16) |
+| `--act-type TYPE` | allowed values: f32, bf16<br/>(default: f32) |
 | `--device <dev1,dev2,..>` | available devices |
 | `--ram N` | limit (default: 8192, 0 for decision models) |
 <!-- HELP_END -->""")
     rows = parameters.by_flag(parameters.parse_help(text))
     assert rows["--mode"].choices == ("a", "b")
     assert rows["--cache"].choices == ("f16", "q8_0")
+    assert parameters._default_label(rows["--act-type"].default) == "f32"
     assert not rows["--device"].choices
     assert rows["--ram"].default == "8192, 0 for decision models"
 

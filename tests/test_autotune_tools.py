@@ -103,6 +103,21 @@ def test_bench_groups_real_combinations_and_preserves_partial_rows(tmp_path, mon
     assert any("1/4" in log for log in logs)
 
 
+def test_预筛只使用支持指定激活精度的工具并按精度分组(tmp_path, monkeypatch):
+    tools, params, _ = _make_tools(tmp_path, monkeypatch)
+    configs = [dict(params, act_type=value, ubatch_size=size)
+               for value in ("bf16", "f32") for size in (128, 256)]
+    assert tools.screen_groups(configs, "chat") == []
+    assert tools.fit(configs[0]) is None
+    tools.options["llama-bench"].add("--act-type")
+    assert tools.screen_groups(configs, "chat") == [[0, 1], [2, 3]]
+    args, _ = tools._bench_args(configs[:2], "chat")
+    assert args[args.index("--act-type") + 1] == "bf16"
+    args = tool_runner._common_args(configs[2])
+    assert args[args.index("--act-type") + 1] == "f32"
+    assert "--act-type" not in tool_runner._common_args(dict(params, act_type="auto"))
+
+
 def test_bench_does_not_expand_diagonal_pairs(tmp_path, monkeypatch):
     tools, params, _ = _make_tools(tmp_path, monkeypatch)
     configs = [dict(params, batch_size=512, ubatch_size=128),

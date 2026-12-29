@@ -9,6 +9,7 @@ from core.model_library import ModelInfo
 from core.process_manager import ProcessSupervisor
 from ui.control_panel import ControlPanel
 from ui.parameter_options import (
+    ACT_TYPES,
     CACHE_TYPES,
     CONTEXT_SIZES,
     LOAD_MODES,
@@ -44,6 +45,8 @@ def test_参数搜索仅改变显示并保留联动和分组状态(control, qapp
         QTest.keyClick(control._port, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
         assert control._search.hasFocus()
         original = control.collect_params()
+        control._search.setText("--act-type")
+        assert control._act_type.isVisible() and not control._flash_attn.isVisible()
         control._search.setText("--cache-disk")
         assert kv._cache_disk.isVisible() and kv._browse_disk.isVisible()
         assert not kv._cache_disk.isEnabled() and not kv._ctk.isVisible()
@@ -175,7 +178,7 @@ def test_覆盖同名模型预设需要确认(control, confirmed):
 def test_基础选项和高级分组默认值与配置一致(control):
     for combo, values in [
         (control._load_mode, LOAD_MODES), (control._pooling, POOLING_MODES),
-        (control._np, PARALLEL_OPTIONS),
+        (control._np, PARALLEL_OPTIONS), (control._act_type, ACT_TYPES),
         (control._kv_params._ctk, CACHE_TYPES), (control._kv_params._ctv, CACHE_TYPES),
     ]:
         assert [combo.itemText(i) for i in range(combo.count())] == list(values)
@@ -187,7 +190,7 @@ def test_基础选项和高级分组默认值与配置一致(control):
 
     defaults = DEFAULT_CONFIG["server"]
     params = control.collect_params()
-    for key in ("port", "context_size", "load_mode", "pooling", "parallel", "host"):
+    for key in ("port", "context_size", "load_mode", "pooling", "act_type", "parallel", "host"):
         assert params[key] == defaults[key]
     assert {"temp", "cache_ram", "timeout"}.isdisjoint(params)
     for group in (control._kv_params, control._samp_params, control._sec_params):
@@ -268,6 +271,20 @@ def test_嵌入服务完整示例可回填并生成命令(control):
     assert "-b" not in cmd
 
 
+def test_激活精度保存恢复且旧预设不残留显式精度(control, config_path):
+    control._act_type.setCurrentText("bf16")
+    restored = ControlPanel(ConfigStore(config_path), MagicMock())
+    cmd = ProcessSupervisor._build_command(restored.collect_params())
+    assert cmd.count("--act-type") == 1
+    assert cmd[cmd.index("--act-type") + 1] == "bf16"
+    restored._restore_from_preset({"act_type": "f32"})
+    cmd = ProcessSupervisor._build_command(restored.collect_params())
+    assert cmd[cmd.index("--act-type") + 1] == "f32"
+    restored._restore_from_preset({"model_path": "old.gguf"})
+    assert "--act-type" not in ProcessSupervisor._build_command(restored.collect_params())
+    assert ConfigStore(config_path).get("server.act_type") == "auto"
+
+
 def test_嵌入控件修改后保存并在新面板恢复(control, config_path):
     """直接修改控件后，从磁盘重建配置和面板仍应保留设置。"""
     control._alias.setText("  embedding gemma  ")
@@ -307,11 +324,12 @@ def test_通用和模型专属预设通过文件交换并按各自入口恢复(c
     path = str(model)
     exported = str(tmp_path / "预设.json")
     control._restore_from_preset({
-        "model_path": path, "alias": "通用", "embeddings": True, "pooling": "mean",
+        "model_path": path, "alias": "通用", "embeddings": True, "pooling": "mean", "act_type": "bf16",
     })
     with patch("ui.control_panel.QInputDialog.getText", return_value=("向量", True)):
         control._btn_preset_save.click()
     control._alias.setText("专属")
+    control._act_type.setCurrentText("f32")
     with patch("ui.control_panel.QMessageBox.information"):
         control.save_model_preset_for_path(path)
     with patch("ui.control_panel.QFileDialog.getSaveFileName", return_value=(exported, "")):
@@ -330,6 +348,7 @@ def test_通用和模型专属预设通过文件交换并按各自入口恢复(c
     restored._btn_preset_load.click()
     params = restored.collect_params()
     assert params["model_path"] == path and params["alias"] == "通用"
+    assert params["act_type"] == "bf16"
     assert params["embeddings"] and params["pooling"] == "mean"
 
     assert "model_path" not in config.get_model_preset(model.stem)
@@ -337,6 +356,7 @@ def test_通用和模型专属预设通过文件交换并按各自入口恢复(c
     restored.on_switch_model(path)
     params = restored.collect_params()
     assert params["model_path"] == path and params["alias"] == "专属"
+    assert params["act_type"] == "f32"
     assert params["embeddings"] and params["pooling"] == "mean"
 
 

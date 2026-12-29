@@ -116,7 +116,7 @@ def test_嵌入服务保留模型路径与别名并传入池化模式():
 @pytest.mark.parametrize("settings", [
     pytest.param({}, id="省略设置"),
     pytest.param({
-        "alias": "", "embeddings": False, "pooling": "auto", "load_mode": "auto",
+        "alias": "", "embeddings": False, "pooling": "auto", "load_mode": "auto", "act_type": "auto",
         "n_gpu_layers": "auto", "n_cpu_moe": 0, "spec_draft_model": None,
         "temp": 0.8, "top_p": 0.95, "repeat_penalty": 1.0, "timeout": 3600,
     }, id="显式默认设置"),
@@ -124,7 +124,7 @@ def test_嵌入服务保留模型路径与别名并传入池化模式():
 def test_默认参数不额外传入命令(settings):
     cmd = ProcessSupervisor._build_command({"model_path": "test.gguf", **settings})
     assert {
-        "--alias", "--embeddings", "--pooling", "--load-mode", "--n-gpu-layers",
+        "--alias", "--embeddings", "--pooling", "--load-mode", "--n-gpu-layers", "--act-type",
         "--n-cpu-moe", "-md", "-ctk", "-fa", "--cache-ram", "--temp",
         "--presence-penalty", "--frequency-penalty", "--api-key",
         "--top-p", "--repeat-penalty", "--timeout",

@@ -89,6 +89,7 @@ def test_显存恢复逐卡检查而非只看最小值(run, monkeypatch):
 
 
 def test_独立样本倒序和无敏感内容的记录(task):
+    task.base["act_type"] = "bf16"
     result = task.run()
     assert result["status"] == "improved"
     assert result["gain"] == pytest.approx(0.3)
@@ -99,9 +100,13 @@ def test_独立样本倒序和无敏感内容的记录(task):
     assert all(x not in raw for x in ("private-api-key", "私人材料", "--api-key", "transient"))
     history = json.loads(raw)
     assert history["status"] == "improved"
+    assert history["settings"]["baseline"]["act_type"] == "bf16"
     resumed = engine.RunLog(task.folder, history["environment"], history["settings"])
     assert resumed.costs["server"] == history["costs"]["server"]
     assert resumed.hints["ubatch_size"] > 0
+    history["settings"]["baseline"]["act_type"] = "f32"
+    other = engine.RunLog(task.folder, history["environment"], history["settings"])
+    assert not other.hints and not other.costs
     assert len([1 for _, kw in task.calls if kw.get("capacity") == 4096]) == 7
     assert all(s >= 6000 for s, kw in task.calls if kw.get("text"))
     assert [[r["sample"] for r in trial["rows"]] for trial in history["trials"][-4:]] == [

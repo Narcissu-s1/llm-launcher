@@ -142,7 +142,7 @@ def _default_label(value: str | None) -> str | None:
     if value is None:
         return None
     simple = re.split(r"[,;] | = | - ", value, maxsplit=1)[0]
-    if re.fullmatch(r"[-+]?\d+(?:\.\d+)?|auto|none|on|off|greedy|default|layer|f16|true|false", simple):
+    if re.fullmatch(r"[-+]?\d+(?:\.\d+)?|auto|none|on|off|greedy|default|layer|f16|f32|true|false", simple):
         return simple
     return {"enabled": "启用", "disabled": "禁用", "unused": "未使用"}.get(simple)
 

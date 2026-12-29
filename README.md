@@ -213,6 +213,7 @@ uv export --locked --no-dev --format requirements.txt --output-file requirements
 | 模型加载模式 | auto | `-lm` / `--load-mode`；可选 auto、none、mmap、mlock、mmap+mlock、dio，默认 auto 交给 llama-server 自动选择 |
 | 并发数 | 1 | 同时处理的请求数；启用统一 KV 池时多个 slot 共享缓存，上游默认 -1（自动） |
 | 监听地址 | 127.0.0.1 | 仅本机访问；改为 0.0.0.0 允许局域网 |
+| 激活精度 | auto | `auto` 不传参，兼容旧引擎。支持 `--act-type` 的引擎可指定 `f32` 或 `bf16`，无法使用 `bf16` 的部分仍用 `f32` |
 
 ### 高级参数
 

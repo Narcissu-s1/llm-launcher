@@ -34,13 +34,14 @@ def test_完整指南结构化字段与来源一致(parameters, guide_html):
 
 
 def test_启动器已支持的枚举与来源一致(parameters):
-    from ui.parameter_options import CACHE_TYPES, LOAD_MODES, POOLING_MODES
+    from ui.parameter_options import ACT_TYPES, CACHE_TYPES, LOAD_MODES, POOLING_MODES
 
     choices = {flag: set(row.choices) for row in parameters for flag in row.flags}
     assert choices["--load-mode"] == set(LOAD_MODES)
     assert choices["--cache-type-k"] == choices["--cache-type-v"] == set(CACHE_TYPES)
     # 启动器的 auto 表示不传 --pooling，交给模型决定。
     assert choices["--pooling"] == set(POOLING_MODES) - {"auto"}
+    assert choices["--act-type"] == set(ACT_TYPES) - {"auto"}
 
 
 def test_每张卡都在可折叠的分组中(guide_html, guide_cards):

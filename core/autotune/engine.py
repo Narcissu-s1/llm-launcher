@@ -474,6 +474,8 @@ class Tuning:
                             "temp", "top_k", "top_p", "min_p", "seed", "repeat_penalty", "n_predict",
                             "ignore_eos", "cache_idle_slots", "kv_unified_preempt") if k in self.base}
         safe["baseline"].update(performance(self.base))
+        if self.base.get("act_type") in ("f32", "bf16"):
+            safe["baseline"]["act_type"] = self.base["act_type"]
         self.history = RunLog(self.folder, env, safe)
         self.history.data.update(events=self.events, items=self.items)
         if self.base.get("router_mode") or self.base.get("embeddings"):

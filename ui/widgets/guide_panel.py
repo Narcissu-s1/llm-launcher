@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from ui.parameter_options import (
-    CACHE_TYPES, CONTEXT_SIZES, LOAD_MODES, PARALLEL_OPTIONS,
+    ACT_TYPES, CACHE_TYPES, CONTEXT_SIZES, LOAD_MODES, PARALLEL_OPTIONS,
     POOLING_MODES, ROUTER_EXTRA_SIZES, SERVER_DEFAULTS,
 )
 
@@ -115,6 +115,11 @@ _SECTIONS = [
         ("池化方式  --pooling",
          f"{SERVER_DEFAULTS['pooling']}（由模型决定，不传参）",
          f"可选 {'、'.join(POOLING_MODES)}。mean 对 token 向量取平均；none 返回逐 token 向量，不能用于 /v1/embeddings。三项设置会自动保存，也会随预设保存和恢复；旧预设缺少三项时恢复默认。"),
+        ("激活精度  --act-type",
+         SERVER_DEFAULTS["act_type"],
+         f"控制推理中间激活值的精度，可选 {'、'.join(ACT_TYPES)}。auto 不传参，上游默认 f32。"
+         "旧引擎请选 auto。选择 bf16 时，仅模型和设备都支持的部分使用 bf16，其余使用 f32。"
+         "此项不改变模型权重或 KV 缓存的精度。"),
     ]),
     ("KV Cache 与显存", [
         ("KV-K 量化  -ctk\nKV-V 量化  -ctv",
